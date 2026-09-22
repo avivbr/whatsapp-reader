@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { DATA_DIR, SnapshotMissingError, openSnapshot, snapshot, snapshotAgeSeconds } from "./db.js";
-import { listChats } from "./queries/chats.js";
+import { completeChats, listChats } from "./queries/chats.js";
 import {                 exportMedia, findMedia } from "./queries/media.js";
 import { readChat, searchMessages } from "./queries/messages.js";
 import { resolvePhones } from "./queries/people.js";
@@ -31,6 +31,7 @@ COMMANDS
   wa snapshot                       refresh the local snapshot from WhatsApp for Mac
   wa stats                          totals, date range, breakdown by year and type
   wa chats [query]                  chats, most recently active first
+  wa complete [query]               chat names only, for shell/editor completion
   wa read <chat>                    messages from one chat, oldest first
   wa search <term>                  search message text across all chats
   wa whois <number>...              resolve phone numbers to names
@@ -158,7 +159,9 @@ export function run(argv          )         {
   }
 
   const db = openSnapshot();
-  if (!values.json) warnIfStale();
+  // `complete` feeds a completion UI keystroke by keystroke; a staleness note
+  // on every one of those is noise, not information.
+  if (!values.json && command !== "complete") warnIfStale();
   try {
     const outcome = dispatch(command, rest, values, limit, db);
     if (outcome === null) {
@@ -222,6 +225,19 @@ function dispatch(
               `${c.name.padEnd(width)}  ${c.kind.padEnd(9)} ${c.messages.toLocaleString().padStart(8)}  ${c.last}`,
             );
           }
+        },
+      };
+    }
+
+    case "complete": {
+      // One name per line, nothing else: this is consumed by completion UIs,
+      // not read by a person. Ranked by recency, so a bare `wa complete` is a
+      // useful "chats I am actually talking in" list.
+      const matches = completeChats(db, rest[0] ?? "", limit ?? 15);
+      return {
+        data: { matches },
+        render: () => {
+          for (const m of matches) console.log(m.name);
         },
       };
     }

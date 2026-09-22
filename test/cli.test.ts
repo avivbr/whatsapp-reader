@@ -119,7 +119,7 @@ describe("--json output", () => {
   it("stats returns the fixture totals", () => {
     const s = waJson("stats");
     assert.equal(s["messages"], 11);
-    assert.equal(s["chats"], 3);
+    assert.equal(s["chats"], 5);
     assert.equal(s["contacts"], 2);
   });
 

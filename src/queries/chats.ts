@@ -98,3 +98,39 @@ export function resolveChat(db: DatabaseSync, term: string): Chat {
     candidates.map((c) => c.ZPARTNERNAME ?? "(unnamed)"),
   );
 }
+
+/**
+ * Chat names for interactive completion, ranked by recency.
+ *
+ * Deliberately not `listChats`: that joins every message and counts it, which
+ * costs ~35ms and is wasted when all the caller wants is a name. Reading
+ * ZLASTMESSAGEDATE off the session row instead keeps this at 0-3ms, which is
+ * what a per-keystroke completion needs.
+ *
+ * Archived and hidden chats are returned but ranked last -- excluding them
+ * entirely means a name the user can see in WhatsApp silently fails to
+ * complete, which reads as a bug.
+ */
+export function completeChats(
+  db: DatabaseSync,
+  query: string,
+  limit = 15,
+): Array<{ name: string; kind: string }> {
+  const rows = db
+    .prepare(
+      `SELECT ZPARTNERNAME name, ZSESSIONTYPE kind
+         FROM ZWACHATSESSION
+        WHERE ZLASTMESSAGEDATE IS NOT NULL
+          AND ZPARTNERNAME IS NOT NULL AND ZPARTNERNAME <> ''
+          AND ZPARTNERNAME LIKE ?
+        ORDER BY (COALESCE(ZARCHIVED, 0) | COALESCE(ZHIDDEN, 0)) ASC,
+                 ZLASTMESSAGEDATE DESC
+        LIMIT ?`,
+    )
+    .all(`%${query}%`, limit) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => ({
+    name: r["name"] as string,
+    kind: sessionKindLabel(Number(r["kind"])),
+  }));
+}

@@ -30,7 +30,10 @@ export function buildStore(): string {
   chat.exec(`
     CREATE TABLE ZWACHATSESSION (
       Z_PK INTEGER PRIMARY KEY, ZPARTNERNAME TEXT, ZSESSIONTYPE INTEGER,
-      ZCONTACTJID TEXT
+      ZCONTACTJID TEXT,
+      -- Completion reads these off the session row instead of joining messages.
+      -- Real sessions always carry ZLASTMESSAGEDATE; archived/hidden default to 0.
+      ZLASTMESSAGEDATE TIMESTAMP, ZARCHIVED INTEGER, ZHIDDEN INTEGER
     );
     CREATE TABLE ZWAMESSAGE (
       Z_PK INTEGER PRIMARY KEY, ZISFROMME INTEGER DEFAULT 0, ZCHATSESSION INTEGER,
@@ -49,11 +52,18 @@ export function buildStore(): string {
   `);
 
   const session = chat.prepare(
-    "INSERT INTO ZWACHATSESSION (Z_PK, ZPARTNERNAME, ZSESSIONTYPE, ZCONTACTJID) VALUES (?,?,?,?)",
+    "INSERT INTO ZWACHATSESSION " +
+      "(Z_PK, ZPARTNERNAME, ZSESSIONTYPE, ZCONTACTJID, ZLASTMESSAGEDATE, ZARCHIVED, ZHIDDEN) " +
+      "VALUES (?,?,?,?,?,?,?)",
   );
-  session.run(1, "Family", 1, "grp@g.us");
-  session.run(2, "Dana Cohen", 0, "972500000555@s.whatsapp.net");
-  session.run(3, "Family Reunion", 1, "grp2@g.us");
+  session.run(1, "Family", 1, "grp@g.us", cd("2026-06-14"), 0, 0);
+  session.run(2, "Dana Cohen", 0, "972500000555@s.whatsapp.net", cd("2026-05-10"), 0, 0);
+  session.run(3, "Family Reunion", 1, "grp2@g.us", cd("2026-07-10"), 0, 0);
+  // Archived, and more recent than everything above: completion must still find
+  // it, but must not let recency float it above the active chats.
+  session.run(4, "Family Archive", 1, "grp3@g.us", cd("2026-08-01"), 1, 0);
+  // No activity at all -- must never appear as a completion candidate.
+  session.run(5, "Family Ghost", 1, "grp4@g.us", null, 0, 0);
 
   const member = chat.prepare("INSERT INTO ZWAGROUPMEMBER (Z_PK, ZMEMBERJID) VALUES (?,?)");
   for (const [pk, jid] of [[10, "111@lid"], [11, "222@lid"], [12, "333@lid"]] as const) {

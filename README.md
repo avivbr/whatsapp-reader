@@ -70,6 +70,40 @@ space in memory, so no write access is needed to run a `GROUP BY`. `wa snapshot`
 is the exception — it writes outside the workspace and has to be run by you, not
 by the agent. Refresh it before asking about recent messages.
 
+### Chat-name completion at the `@` prompt
+
+`integrations/claude-code/wa-file-suggestion.sh` completes chat names inline in
+Claude Code. Type `@wa:` and a fragment:
+
+```
+@wa:סן   ->  סן מרטין 19
+             🅿️ סן מרטין 19-21 חניה ושכנות טובה🌸
+             דיירים סן מרטין 19-21
+```
+
+Point `fileSuggestion` at it, in `~/.claude/settings.json` for every project or
+`.claude/settings.local.json` for one:
+
+```json
+{
+  "fileSuggestion": {
+    "type": "command",
+    "command": "/absolute/path/to/integrations/claude-code/wa-file-suggestion.sh"
+  }
+}
+```
+
+Anything not starting with `wa:` produces no output, so ordinary `@` file
+completion is unaffected.
+
+`#` would be the natural trigger — it is what Slack channels use — but it is
+hardcoded in the Claude Code binary with no extension point, so `@` plus a
+prefix is the closest thing available.
+
+The script talks to `sqlite3` directly (~14ms per keystroke) rather than calling
+`wa complete` (~36ms, nearly all of it Node starting). That duplicates the query,
+so `test/suggestion.test.ts` asserts the two return identical results.
+
 **Zero runtime dependencies.** Nothing to compile, no native modules.
 
 Tests run against `src/` directly — Node 24 executes the TypeScript without a
