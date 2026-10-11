@@ -15,14 +15,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
-import { DATA_DIR, SnapshotMissingError, openSnapshot, snapshot, snapshotAgeSeconds } from "./db.ts";
+import {
+  DATA_DIR,
+  SnapshotMissingError,
+  openSnapshot,
+  ownIdentity,
+  snapshot,
+  snapshotAgeSeconds,
+} from "./db.ts";
 import { completeChats, listChats } from "./queries/chats.ts";
 import { type MediaKind, exportMedia, findMedia } from "./queries/media.ts";
 import { readChat, searchMessages } from "./queries/messages.ts";
 import { resolvePhones } from "./queries/people.ts";
+import { type Voter, listPolls, readPoll } from "./queries/polls.ts";
 import { stats } from "./queries/stats.ts";
 import { daySummary } from "./queries/summary.ts";
-import { AmbiguousChatError, ChatNotFoundError, type Message } from "./queries/types.ts";
+import { AmbiguousChatError, ChatNotFoundError, type Message, PollNotFoundError } from "./queries/types.ts";
 
 export const USAGE = `wa — read your WhatsApp history from the local Mac database.
 Offline and read-only. Never contacts WhatsApp; cannot send.
@@ -36,6 +44,8 @@ COMMANDS
   wa search <term>                  search message text across all chats
   wa whois <number>...              resolve phone numbers to names
   wa today [date]                   who you exchanged messages with that day
+  wa polls <chat>                   polls in a chat: id, date, question, options
+  wa poll <chat> <id>               one poll's results: who chose what, who has not voted
   wa find-media                     list attachments without copying them
   wa media [chat]                   copy attachments to a directory
 
@@ -55,6 +65,11 @@ OPTIONS
 NOTES
   Chats are addressed by name, unique substring, or numeric id. An ambiguous
   substring exits 1 and lists the candidates rather than guessing.
+
+  Poll results are each voter's current selection; changed and withdrawn votes
+  are already applied. A poll whose data is not stored locally is reported as
+  "unavailable", never as zero votes. Non-voters are listed from the group's
+  stored membership, which is not necessarily who is entitled to vote.
 
   Message text goes back further than media. Attachments exist only from the
   date the Mac app was linked; earlier ones are indexed but were never
@@ -104,6 +119,39 @@ function renderMessages(messages: Message[], showChat: boolean): void {
     const where = showChat ? ` ${m.chat} |` : "";
     console.log(`[${m.date}]${where} ${m.sender}${m.starred ? " *" : ""}: ${body}`);
   }
+}
+
+function voterLabel(v: Pick<Voter, "name" | "phone" | "jid">): string {
+  if (v.name) return v.phone ? `${v.name} (+${v.phone})` : v.name;
+  return v.phone ? `+${v.phone} (unresolved)` : `${v.jid ?? "?"} (unresolved)`;
+}
+
+function renderPoll(r: ReturnType<typeof readPoll>): void {
+  const { poll, results, members } = r;
+  console.log(`# ${r.chat.name} — poll #${poll.id}, ${poll.date}, by ${poll.sender}`);
+  if (results.status === "unavailable") {
+    console.log(`\nresults unavailable: ${results.reason}`);
+    return;
+  }
+  console.log(`${poll.question ?? "(no question)"}  (${poll.multipleChoice ? "multiple choice" : "single choice"})\n`);
+  for (const o of results.options) {
+    console.log(`${o.name}: ${o.selections}`);
+    for (const v of o.voters) console.log(`    ${voterLabel(v)}${v.membership === "former" ? "  [left the group]" : ""}`);
+  }
+  console.log(`\n${results.uniqueVoters} voter(s), ${results.totalSelections} selection(s); last update ${results.lastUpdate ?? "-"}`);
+  if (results.withdrawn.length > 0) {
+    console.log(`withdrew their vote: ${results.withdrawn.map(voterLabel).join(", ")}`);
+  }
+  for (const w of results.warnings) console.log(`warning: ${w}`);
+  if (members.status === "unavailable") {
+    console.log(`\nnon-voters unavailable: ${members.reason}`);
+    return;
+  }
+  console.log(`\nnot voted (${members.nonVoters.length} of ${members.activeMembers} current members):`);
+  for (const m of members.nonVoters) {
+    console.log(`    ${voterLabel(m)}${m.withdrewVote ? "  [withdrew]" : ""}`);
+  }
+  console.log(`\n${members.note}`);
 }
 
 function warnIfStale(): void {
@@ -324,6 +372,39 @@ function dispatch(
       };
     }
 
+    case "polls": {
+      if (!rest[0]) throw new Error("polls needs a chat");
+      const { chat, polls } = listPolls(db, rest[0], {
+        since: values.since,
+        until: values.until,
+        limit: limit ?? 50,
+      });
+      return {
+        data: { chat, polls, count: polls.length },
+        render: () => {
+          console.log(`# ${chat.name}  (${polls.length} poll(s))\n`);
+          for (const p of polls) {
+            if (p.status === "unavailable") {
+              console.log(`[${p.date}] #${p.id} ${p.sender}: <poll unavailable: ${p.reason}>`);
+              continue;
+            }
+            const mode = p.multipleChoice ? "multiple choice" : "single choice";
+            console.log(`[${p.date}] #${p.id} ${p.sender}: ${p.question ?? "(no question)"}`);
+            console.log(`    ${(p.options ?? []).join(" / ")}   (${mode}, ${p.uniqueVoters} voter(s))`);
+          }
+        },
+      };
+    }
+
+    case "poll": {
+      if (!rest[0] || !rest[1]) throw new Error("poll needs a chat and a poll id (see `wa polls <chat>`)");
+      const result = readPoll(db, rest[0], rest[1], { self: ownIdentity() });
+      return {
+        data: result as unknown as Record<string, unknown>,
+        render: () => renderPoll(result),
+      };
+    }
+
     case "find-media": {
       const media = findMedia(db, {
         chat: values.chat,
@@ -379,6 +460,7 @@ function dispatch(
 const EXPECTED = [
   AmbiguousChatError,
   ChatNotFoundError,
+  PollNotFoundError,
   SnapshotMissingError,
   RangeError,
 ] as const;

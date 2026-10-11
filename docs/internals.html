@@ -281,7 +281,7 @@
       <tbody>
         <tr><td><code>ZMESSAGEDATE</code></td><td>timestamp</td><td>Core Data seconds from 2001-01-01. Add 978307200 for Unix.</td></tr>
         <tr><td><code>ZTEXT</code></td><td>message body</td><td><code>NULL</code> for bare attachments — search skips those rows.</td></tr>
-        <tr><td><code>ZMESSAGETYPE</code></td><td>kind code</td><td>0 text, 1 image, 2 video, 3 voice, 4 contact, 5 location, 7 link, 8 document, 15 sticker. Long tail rendered as <code>type:N</code>.</td></tr>
+        <tr><td><code>ZMESSAGETYPE</code></td><td>kind code</td><td>0 text, 1 image, 2 video, 3 voice, 4 contact, 5 location, 7 link, 8 document, 15 sticker, 46 poll. Long tail rendered as <code>type:N</code>.</td></tr>
         <tr><td><code>ZISFROMME</code></td><td>direction</td><td>1 outgoing. Outgoing rows carry no sender at all.</td></tr>
         <tr><td><code>ZFROMJID</code></td><td class="trap">the <em>group</em>, in group chats</td><td>Not the sender. In 1:1 chats it is the contact.</td></tr>
         <tr><td><code>ZPUSHNAME</code></td><td class="trap">base64 protobuf</td><td>Never a name. Looks like the obvious sender field; is not.</td></tr>
@@ -289,6 +289,8 @@
         <tr><td><code>ZGROUPMEMBER</code></td><td>FK → ZWAGROUPMEMBER</td><td>The real route to a group sender.</td></tr>
         <tr><td><code>ZMEDIAITEM</code></td><td>FK → ZWAMEDIAITEM</td><td>Present on every attachment.</td></tr>
         <tr><td><code>ZSTARRED</code></td><td>flag</td><td>Surfaced as <code>Message.starred</code>.</td></tr>
+        <tr><td><code>ZMESSAGEINFO</code></td><td>FK → ZWAMESSAGEINFO</td><td>Receipts, and on a poll the entire poll. See below.</td></tr>
+        <tr><td><code>ZSTANZAID</code></td><td>protocol message id</td><td>Accepted by <code>wa poll</code> as an alternative to the local id.</td></tr>
       </tbody>
     </table>
   </div>
@@ -303,9 +305,51 @@
         <tr><td><code>ZWACHATSESSION.ZCONTACTJID</code></td><td>peer JID</td><td>Used to match a 1:1 chat to a phone number.</td></tr>
         <tr><td><code>ZWAGROUPMEMBER.ZMEMBERJID</code></td><td><code>@lid</code> identifier</td><td>WhatsApp's privacy handle. The pivot for group senders.</td></tr>
         <tr><td><code>ZWAGROUPMEMBER.ZCONTACTNAME</code></td><td class="trap">the empty string</td><td>On <strong>all 16,802 rows</strong>. A plain <code>COALESCE</code> latches onto it and every sender renders blank.</td></tr>
+        <tr><td><code>ZWAGROUPMEMBER.ZCHATSESSION / ZISACTIVE / ZISADMIN</code></td><td>membership</td><td>One row per identifier, not per person: the same member can appear as an active <code>@lid</code> and an inactive phone JID. <code>ZISACTIVE = 0</code> means they left. Your own rows are indistinguishable from anyone else's.</td></tr>
         <tr><td><code>ZWAPROFILEPUSHNAME.ZJID / ZPUSHNAME</code></td><td>self-set display name</td><td>Keyed by either <code>@lid</code> or phone JID. The only name source for non-contacts.</td></tr>
       </tbody>
     </table>
+  </div>
+
+  <h4>Polls — ZWAMESSAGEINFO.ZRECEIPTINFO</h4>
+  <p>
+    There are no poll or vote tables, and votes are not messages. A poll is a
+    type-46 row with <code>ZTEXT NULL</code>; its question, options and every
+    voter's <em>current</em> selection are protobuf inside the receipt blob of its
+    <code>ZWAMESSAGEINFO</code> row. Field numbers were established across every
+    poll in a real store, and are decoded by <code>protobuf.ts</code> in
+    <code>queries/polls.ts</code>.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Field</th><th>Holds</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td><code>2</code></td><td class="trap">delivery receipts</td><td>Repeated, one per recipient. Not votes, though the counts look plausible.</td></tr>
+        <tr><td><code>8.2</code></td><td>question</td><td></td></tr>
+        <tr><td><code>8.3</code></td><td>option <code>{ 1: name }</code></td><td>Repeated. Vote indices count from 0 in this order.</td></tr>
+        <tr><td><code>8.4</code></td><td>selectable count</td><td>1 single choice, 0 unlimited.</td></tr>
+        <tr><td><code>8.5</code></td><td>someone else's vote</td><td>One per voter: <code>1</code> repeated option index, <code>2</code> sender ms, <code>3</code> vote stanza id, <code>4</code> voter <code>@lid</code> or phone JID, <code>5</code> server ms, <code>6</code> unknown (0/1/2, not interpreted). No field 1 at all = vote withdrawn.</td></tr>
+        <tr><td><code>8.6</code></td><td class="trap">your own vote</td><td>Same shape with no voter. Your vote never appears in 8.5; absent means you have not voted.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note warn">
+    <span class="tag">No history, and one trap</span>
+    <p>
+      WhatsApp rewrites a voter's entry when they change or withdraw, so the blob
+      holds current state only — 1,736 entries across 94 real polls, never one
+      voter twice. The reader still collapses duplicates by person, latest wins,
+      matching a phone JID to its <code>@lid</code> through <code>ZWAZACCOUNT</code>.
+      <code>ZWAMEDIAITEM.ZMETADATA</code> on a poll looks like the payload and is
+      only the 32-byte poll encryption secret.
+    </p>
+    <p>
+      Knowing which group member is you needs your own JID, which no table holds.
+      <code>wa snapshot</code> extracts <code>OwnJabberID</code> and <code>lid</code> —
+      only those two keys — from WhatsApp's preferences plist into
+      <code>self.json</code>. Without it your vote still counts, but your membership
+      row cannot be matched to it.
+    </p>
   </div>
 
   <h4>ZWAMEDIAITEM — three columns that lie about themselves</h4>
@@ -400,7 +444,9 @@ CASE WHEN m.ZISFROMME = 1 THEN 'Me' ELSE COALESCE(
   <h4>Leaf: db.ts</h4>
   <dl class="sig">
     <dt>snapshot(dest = DATA_DIR): string</dt>
-    <dd>Copies the three databases plus their <code>-wal</code>, checkpoints, chmods <code>0400</code>. Never copies <code>-shm</code>. Throws <code>SnapshotMissingError</code> if WhatsApp is not installed.</dd>
+    <dd>Copies the three databases plus their <code>-wal</code>, checkpoints, chmods <code>0400</code>. Never copies <code>-shm</code>. Writes <code>self.json</code> (your JID and <code>@lid</code>, via <code>plutil</code>) when the preferences plist is readable. Throws <code>SnapshotMissingError</code> if WhatsApp is not installed.</dd>
+    <dt>ownIdentity(dataDir = DATA_DIR): OwnIdentity | null</dt>
+    <dd>Reads <code>self.json</code>. The CLI passes it to <code>readPoll</code>; queries never read files.</dd>
     <dt>openSnapshot(dataDir = DATA_DIR): DatabaseSync</dt>
     <dd>Opens read-only and <code>ATTACH</code>es <code>contacts</code> and <code>lid</code>. Substitutes empty in-memory tables when either is absent, so the joins stay valid.</dd>
     <dt>snapshotAgeSeconds(dataDir = DATA_DIR): number | null</dt>
@@ -417,6 +463,14 @@ CASE WHEN m.ZISFROMME = 1 THEN 'Me' ELSE COALESCE(
     <dd>Parses <code>YYYY-MM-DD</code> as <strong>local</strong> midnight. Throws <code>RangeError</code> otherwise. Paired with <code>tsSql</code> so filtering and display agree.</dd>
     <dt>messageTypeLabel(code) · sessionKindLabel(code)</dt>
     <dd>Known codes to names; unknown codes to <code>type:N</code> / <code>kind:N</code> rather than a guess.</dd>
+    <dt>formatLocalMillis(ms): string</dt>
+    <dd>The <code>tsSql</code> format for Unix-millisecond timestamps found inside protobuf.</dd>
+  </dl>
+
+  <h4>Leaf: protobuf.ts</h4>
+  <dl class="sig">
+    <dt>decodeMessage(bytes): Field[]</dt>
+    <dd>One level of wire format; varints stay <code>bigint</code>. Throws <code>ProtobufError</code> on truncation, which <code>polls.ts</code> turns into an "unavailable" result.</dd>
   </dl>
 
   <h4>Queries</h4>
@@ -431,6 +485,12 @@ CASE WHEN m.ZISFROMME = 1 THEN 'Me' ELSE COALESCE(
     <dd><code>LIKE</code> scan, no full-text index. Skips <code>NULL</code> text, so bare attachments never match.</dd>
     <dt>resolvePhone(db, rawNumber): PersonMatch</dt>
     <dd>Strips non-digits, then tries address book by JID, by normalised phone, by <code>@lid</code>; then push names; then a 1:1 chat title. <code>bestName</code> collapses the chain.</dd>
+    <dt>resolveJid(db, jid): JidIdentity</dt>
+    <dd>Names a <code>@lid</code> or phone JID through the same sources as <code>resolvePhone</code>, filling in the other identifier via <code>ZWAZACCOUNT</code>. <code>key</code> is one value per person; compare that, never raw JIDs.</dd>
+    <dt>listPolls(db, chat, { since?, until?, limit? })</dt>
+    <dd>Type-46 rows with question, options, mode and unique voter count. An unreadable poll is <code>status: "unavailable"</code> with <code>null</code> fields, never empty arrays.</dd>
+    <dt>readPoll(db, chat, pollId, { self? }): PollResult</dt>
+    <dd>By local id or stanza id. Voters per option with identifiers, withdrawals, unique voters vs selections, last update; non-voters from stored membership, or <code>members.status: "unavailable"</code> outside a group. Throws <code>PollNotFoundError</code>.</dd>
     <dt>daySummary(db, date?): DaySummary</dt>
     <dd>Splits <code>participated</code> from <code>activeOnly</code> on whether you sent anything. Day boundaries local. Defaults to today via SQL <code>date('now','localtime')</code>.</dd>
     <dt>findMedia(db, { kinds?, chat?, sender?, since?, until?, onDiskOnly?, limit?, mediaRoot? })</dt>
@@ -453,7 +513,7 @@ interface <span class="k">MediaRecord</span> { date; chat; sender; kind; filenam
   <h2>Error taxonomy</h2>
   <div class="col">
     <p>
-      Four typed errors, each thrown by the query layer and caught by adapters.
+      Five typed errors, each thrown by the query layer and caught by adapters.
       The distinction that matters: two of them are <em>recoverable by the caller</em>
       and become data, not failures.
     </p>
@@ -464,6 +524,7 @@ interface <span class="k">MediaRecord</span> { date; chat; sender; kind; filenam
       <tbody>
         <tr><td><code>AmbiguousChatError</code></td><td>a substring matches several chats</td><td><strong>MCP:</strong> <code>{ error, candidates[] }</code> so the model can choose. <strong>CLI:</strong> prints the list, exit 1.</td></tr>
         <tr><td><code>ChatNotFoundError</code></td><td>nothing matches</td><td><strong>MCP:</strong> <code>{ error }</code>. <strong>CLI:</strong> message, exit 1.</td></tr>
+        <tr><td><code>PollNotFoundError</code></td><td>no type-46 message with that id in the chat</td><td><strong>CLI:</strong> message pointing at <code>wa polls</code>, exit 1.</td></tr>
         <tr><td><code>RangeError</code></td><td>an unparseable date</td><td>Message naming the expected format. MCP mostly prevents this earlier via zod's <code>YYYY-MM-DD</code> pattern.</td></tr>
         <tr><td><code>SnapshotMissingError</code></td><td>no snapshot, or WhatsApp absent</td><td>Instruction to run <code>wa snapshot</code>.</td></tr>
       </tbody>

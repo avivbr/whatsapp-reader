@@ -23,7 +23,11 @@ const MESSAGE_TYPES = new Map                ([
   [7, "link"],
   [8, "document"],
   [15, "sticker"],
+  [46, "poll"],
 ]);
+
+/** ZWAMESSAGE.ZMESSAGETYPE for a poll. The poll itself lives in ZWAMESSAGEINFO. */
+export const POLL_MESSAGE_TYPE = 46;
 
 export function messageTypeLabel(code        )         {
   return MESSAGE_TYPES.get(code) ?? `type:${code}`;
@@ -91,6 +95,19 @@ export const SENDER_JOINS = `
  */
 export function tsSql(column        )         {
   return `datetime(${column} + ${CORE_DATA_EPOCH}, 'unixepoch', 'localtime')`;
+}
+
+/**
+ * Render Unix milliseconds in the same local format tsSql produces, for
+ * timestamps that live inside protobuf payloads rather than in a column.
+ */
+export function formatLocalMillis(unixMillis        )         {
+  const d = new Date(unixMillis);
+  const p = (n        ) => String(n).padStart(2, "0");
+  return (
+    `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
+    `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  );
 }
 
 /**

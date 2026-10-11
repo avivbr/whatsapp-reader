@@ -97,3 +97,78 @@ export function resolvePhone(db: DatabaseSync, rawNumber: string): PersonMatch {
 export function resolvePhones(db: DatabaseSync, numbers: readonly string[]): PersonMatch[] {
   return numbers.map((n) => resolvePhone(db, n));
 }
+
+/**
+ * Who a JID is: the person behind a @lid or a phone JID, with both identifiers
+ * filled in where lid.ZWAZACCOUNT links them.
+ *
+ * The same person can appear under either form -- a vote recorded against a
+ * @lid, a group membership row against the phone JID -- so callers comparing
+ * people should compare `key`, never the raw jid.
+ */
+export interface JidIdentity {
+  jid: string;
+  /** The @lid if known, else the jid: one stable key per person. */
+  key: string;
+  lid: string | null;
+  phone: string | null;
+  name: string | null;
+  nameSource: "contact" | "pushName" | null;
+}
+
+export function resolveJid(db: DatabaseSync, jid: string): JidIdentity {
+  const [local = "", domain = ""] = jid.split("@");
+  let lid: string | null = null;
+  let phone: string | null = null;
+
+  if (domain === "lid") {
+    lid = jid;
+    const row = db
+      .prepare("SELECT ZPHONENUMBER p FROM lid.ZWAZACCOUNT WHERE ZIDENTIFIER = ? LIMIT 1")
+      .get(jid) as { p?: string } | undefined;
+    phone = row?.p ? digits(row.p) || null : null;
+  } else if (domain === "s.whatsapp.net") {
+    // A device-qualified JID ("972...:12@s.whatsapp.net") names the same person.
+    phone = digits(local.split(":")[0] ?? "") || null;
+    if (phone) {
+      const row = db
+        .prepare("SELECT ZIDENTIFIER i FROM lid.ZWAZACCOUNT WHERE ZPHONENUMBER = ? LIMIT 1")
+        .get(phone) as { i?: string } | undefined;
+      lid = row?.i || null;
+    }
+  }
+  const phoneJid = phone ? `${phone}@s.whatsapp.net` : null;
+
+  const first = (sql: string, ...keys: Array<string | null>): string | null => {
+    for (const key of keys) {
+      if (!key) continue;
+      const row = db.prepare(sql).get(key) as { n?: unknown } | undefined;
+      if (typeof row?.n === "string" && row.n !== "") return row.n;
+    }
+    return null;
+  };
+
+  const contact =
+    first("SELECT ZFULLNAME n FROM contacts.ZWAADDRESSBOOKCONTACT WHERE ZFULLNAME <> '' AND ZLID = ? LIMIT 1", lid) ??
+    first(
+      "SELECT ZFULLNAME n FROM contacts.ZWAADDRESSBOOKCONTACT WHERE ZFULLNAME <> '' AND ZWHATSAPPID = ? LIMIT 1",
+      phoneJid,
+    ) ??
+    first(
+      "SELECT ZFULLNAME n FROM contacts.ZWAADDRESSBOOKCONTACT " +
+        "WHERE ZFULLNAME <> '' AND replace(replace(ZPHONENUMBER,'+',''),'-','') = ? LIMIT 1",
+      phone,
+    );
+  const pushName = contact
+    ? null
+    : first("SELECT ZPUSHNAME n FROM ZWAPROFILEPUSHNAME WHERE ZJID = ? AND ZPUSHNAME <> '' LIMIT 1", lid, phoneJid, jid);
+
+  return {
+    jid,
+    key: lid ?? jid,
+    lid,
+    phone,
+    name: contact ?? pushName,
+    nameSource: contact ? "contact" : pushName ? "pushName" : null,
+  };
+}

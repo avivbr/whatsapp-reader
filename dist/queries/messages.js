@@ -10,7 +10,7 @@ import { resolveChat } from "./chats.js";
  
 
 /** Append date bounds to a WHERE clause. `until` is exclusive. */
-function applyWindow(sql        , params                     , w        )         {
+export function applyWindow(sql        , params                     , w        )         {
   if (w.since) {
     sql += " AND m.ZMESSAGEDATE >= ?";
     params.push(toCoreData(w.since));
