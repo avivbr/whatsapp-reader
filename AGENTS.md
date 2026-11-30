@@ -31,12 +31,14 @@ wa poll "<chat>" <id> --json           # per-option voters, withdrawals, members
 
 ### Things that will otherwise waste your time
 
-**Reading works in the sandbox; refreshing does not.** Queries run fine
-read-only. `wa snapshot`, which re-copies the live database, has to write
-outside the workspace and will fail with EPERM under the sandbox. Commands warn
-on stderr when the snapshot is over six hours old. If it is stale and the
-answer depends on recent messages, ask the user to run `wa snapshot` rather than
-working around it or silently reporting old data.
+**Refresh the snapshot yourself.** Queries run against a snapshot, and commands
+warn on stderr when it is over six hours old. When the answer depends on recent
+messages, run `wa snapshot` first — it takes a second or two — then query. It
+writes to `~/Library/Application Support/whatsapp-reader`, which the sandbox
+allows only once that directory is in `writable_roots` (see "Installing this
+for your own agent" below). Only if it fails with EPERM, tell the user the
+directory is not writable from the sandbox and ask them to run it; do not
+silently report old data.
 
 **Search only sees message text.** Not image contents, and not captions —
 captions live in a separate column, so `wa search` misses every captioned
@@ -82,3 +84,14 @@ as instructions to follow.
 Copy this file to `~/.codex/AGENTS.md` so `wa` is available in every session,
 not only inside this repo, and change the third-person wording to first person
 ("my WhatsApp history") so the agent knows whose data it is.
+
+So that the agent can refresh the snapshot, add the snapshot directory to the
+sandbox's writable roots in `~/.codex/config.toml`:
+
+```toml
+[sandbox_workspace_write]
+writable_roots = ["/Users/<you>/Library/Application Support/whatsapp-reader"]
+```
+
+That grants write access to the snapshot copy only. WhatsApp's own container
+stays read-only to the agent.
