@@ -289,8 +289,8 @@
         <tr><td><code>ZGROUPMEMBER</code></td><td>FK → ZWAGROUPMEMBER</td><td>The real route to a group sender.</td></tr>
         <tr><td><code>ZMEDIAITEM</code></td><td>FK → ZWAMEDIAITEM</td><td>Present on every attachment.</td></tr>
         <tr><td><code>ZSTARRED</code></td><td>flag</td><td>Surfaced as <code>Message.starred</code>.</td></tr>
-        <tr><td><code>ZMESSAGEINFO</code></td><td>FK → ZWAMESSAGEINFO</td><td>Receipts, and on a poll the entire poll. See below.</td></tr>
-        <tr><td><code>ZSTANZAID</code></td><td>protocol message id</td><td>Accepted by <code>wa poll</code> as an alternative to the local id.</td></tr>
+        <tr><td><code>ZMESSAGEINFO</code></td><td>FK → ZWAMESSAGEINFO</td><td>Receipts, reactions, and on a poll the entire poll. See below.</td></tr>
+        <tr><td><code>ZSTANZAID</code></td><td>protocol message id</td><td>Accepted by <code>wa poll</code> and <code>wa reactions</code> as an alternative to the local id.</td></tr>
       </tbody>
     </table>
   </div>
@@ -307,6 +307,23 @@
         <tr><td><code>ZWAGROUPMEMBER.ZCONTACTNAME</code></td><td class="trap">the empty string</td><td>On <strong>all 16,802 rows</strong>. A plain <code>COALESCE</code> latches onto it and every sender renders blank.</td></tr>
         <tr><td><code>ZWAGROUPMEMBER.ZCHATSESSION / ZISACTIVE / ZISADMIN</code></td><td>membership</td><td>One row per identifier, not per person: the same member can appear as an active <code>@lid</code> and an inactive phone JID. <code>ZISACTIVE = 0</code> means they left. Your own rows are indistinguishable from anyone else's.</td></tr>
         <tr><td><code>ZWAPROFILEPUSHNAME.ZJID / ZPUSHNAME</code></td><td>self-set display name</td><td>Keyed by either <code>@lid</code> or phone JID. The only name source for non-contacts.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h4>Reactions — ZWAMESSAGEINFO.ZRECEIPTINFO field 7</h4>
+  <p>
+    No table either: reactions live in the reacted-to message's receipt blob,
+    one entry per person, rewritten when they change or remove it. Established
+    across ~40,000 entries in a real store; decoded in <code>queries/reactions.ts</code>.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Field</th><th>Holds</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td><code>7.1</code></td><td>someone else's reaction</td><td>Repeated: <code>1</code> stanza id, <code>2</code> reactor <code>@lid</code> or phone JID, <code>3</code> emoji, <code>4</code> Unix ms, <code>5</code>/<code>6</code>/<code>7</code> unknown flags (not interpreted). No field 3 = reaction removed.</td></tr>
+        <tr><td><code>7.1.1</code></td><td class="trap">the reaction's stanza id</td><td>Not the reacted-to message's — it never matches <code>ZSTANZAID</code>.</td></tr>
+        <tr><td><code>7.2</code></td><td class="trap">your own reaction</td><td>No reactor, so fields shift: <code>1</code> stanza id, <code>2</code> emoji, <code>3</code> Unix ms. Stored unreliably — others' reactions span years, yours only recent months — so absent does not mean you did not react.</td></tr>
       </tbody>
     </table>
   </div>
@@ -446,7 +463,7 @@ CASE WHEN m.ZISFROMME = 1 THEN 'Me' ELSE COALESCE(
     <dt>snapshot(dest = DATA_DIR): string</dt>
     <dd>Copies the three databases plus their <code>-wal</code>, checkpoints, chmods <code>0400</code>. Never copies <code>-shm</code>. Writes <code>self.json</code> (your JID and <code>@lid</code>, via <code>plutil</code>) when the preferences plist is readable. Throws <code>SnapshotMissingError</code> if WhatsApp is not installed.</dd>
     <dt>ownIdentity(dataDir = DATA_DIR): OwnIdentity | null</dt>
-    <dd>Reads <code>self.json</code>. The CLI passes it to <code>readPoll</code>; queries never read files.</dd>
+    <dd>Reads <code>self.json</code>. The CLI passes it to <code>readPoll</code>, <code>readChat</code> and the reaction queries; queries never read files.</dd>
     <dt>openSnapshot(dataDir = DATA_DIR): DatabaseSync</dt>
     <dd>Opens read-only and <code>ATTACH</code>es <code>contacts</code> and <code>lid</code>. Substitutes empty in-memory tables when either is absent, so the joins stay valid.</dd>
     <dt>snapshotAgeSeconds(dataDir = DATA_DIR): number | null</dt>
@@ -470,7 +487,7 @@ CASE WHEN m.ZISFROMME = 1 THEN 'Me' ELSE COALESCE(
   <h4>Leaf: protobuf.ts</h4>
   <dl class="sig">
     <dt>decodeMessage(bytes): Field[]</dt>
-    <dd>One level of wire format; varints stay <code>bigint</code>. Throws <code>ProtobufError</code> on truncation, which <code>polls.ts</code> turns into an "unavailable" result.</dd>
+    <dd>One level of wire format; varints stay <code>bigint</code>. Throws <code>ProtobufError</code> on truncation, which <code>polls.ts</code> and <code>reactions.ts</code> turn into an "unavailable" result.</dd>
   </dl>
 
   <h4>Queries</h4>
@@ -479,8 +496,8 @@ CASE WHEN m.ZISFROMME = 1 THEN 'Me' ELSE COALESCE(
     <dd>Aggregates counts per chat. Over-fetches ×8 when filtering by kind, since the filter applies after grouping.</dd>
     <dt>resolveChat(db, term): Chat</dt>
     <dd>Name, unique substring, or numeric id. Queries <code>ZWACHATSESSION</code> alone rather than reusing <code>listChats</code>. Throws <code>ChatNotFoundError</code> or <code>AmbiguousChatError</code> — the latter carries <code>.matches</code>.</dd>
-    <dt>readChat(db, chat, { limit?, since?, until?, mediaOnly? })</dt>
-    <dd>Queries newest-first so <code>LIMIT</code> keeps the most recent, then reverses to present oldest-first. <code>until</code> is exclusive.</dd>
+    <dt>readChat(db, chat, { limit?, since?, until?, mediaOnly?, self? })</dt>
+    <dd>Queries newest-first so <code>LIMIT</code> keeps the most recent, then reverses to present oldest-first. <code>until</code> is exclusive. Each message has its <code>id</code>, and <code>reactions</code> (emoji, count, names) only when it has any.</dd>
     <dt>searchMessages(db, term, { chat?, sender?, since?, until?, limit? }): Message[]</dt>
     <dd><code>LIKE</code> scan, no full-text index. Skips <code>NULL</code> text, so bare attachments never match.</dd>
     <dt>resolvePhone(db, rawNumber): PersonMatch</dt>
@@ -491,6 +508,10 @@ CASE WHEN m.ZISFROMME = 1 THEN 'Me' ELSE COALESCE(
     <dd>Type-46 rows with question, options, mode and unique voter count. An unreadable poll is <code>status: "unavailable"</code> with <code>null</code> fields, never empty arrays.</dd>
     <dt>readPoll(db, chat, pollId, { self? }): PollResult</dt>
     <dd>By local id or stanza id. Voters per option with identifiers, withdrawals, unique voters vs selections, last update; non-voters from stored membership, or <code>members.status: "unavailable"</code> outside a group. Throws <code>PollNotFoundError</code>.</dd>
+    <dt>listReactions(db, chat, { since?, until?, limit?, self? })</dt>
+    <dd>Most recent messages with a current reaction, oldest first. Scans id and blob only, prefiltered on the field-7 tag byte, and resolves senders for the hits alone. Undecodable blobs are counted in <code>undecodable</code>, not dropped silently.</dd>
+    <dt>readReactions(db, chat, messageId, { self? })</dt>
+    <dd>By local id or stanza id. Reactors per emoji with identifiers and times, plus <code>removed</code>; <code>status: "unavailable"</code> only when the blob cannot be decoded. Throws <code>MessageNotFoundError</code>.</dd>
     <dt>daySummary(db, date?): DaySummary</dt>
     <dd>Splits <code>participated</code> from <code>activeOnly</code> on whether you sent anything. Day boundaries local. Defaults to today via SQL <code>date('now','localtime')</code>.</dd>
     <dt>findMedia(db, { kinds?, chat?, sender?, since?, until?, onDiskOnly?, limit?, mediaRoot? })</dt>
@@ -525,6 +546,7 @@ interface <span class="k">MediaRecord</span> { date; chat; sender; kind; filenam
         <tr><td><code>AmbiguousChatError</code></td><td>a substring matches several chats</td><td><strong>MCP:</strong> <code>{ error, candidates[] }</code> so the model can choose. <strong>CLI:</strong> prints the list, exit 1.</td></tr>
         <tr><td><code>ChatNotFoundError</code></td><td>nothing matches</td><td><strong>MCP:</strong> <code>{ error }</code>. <strong>CLI:</strong> message, exit 1.</td></tr>
         <tr><td><code>PollNotFoundError</code></td><td>no type-46 message with that id in the chat</td><td><strong>CLI:</strong> message pointing at <code>wa polls</code>, exit 1.</td></tr>
+        <tr><td><code>MessageNotFoundError</code></td><td>no message with that id in the chat</td><td><strong>CLI:</strong> message, exit 1.</td></tr>
         <tr><td><code>RangeError</code></td><td>an unparseable date</td><td>Message naming the expected format. MCP mostly prevents this earlier via zod's <code>YYYY-MM-DD</code> pattern.</td></tr>
         <tr><td><code>SnapshotMissingError</code></td><td>no snapshot, or WhatsApp absent</td><td>Instruction to run <code>wa snapshot</code>.</td></tr>
       </tbody>

@@ -172,3 +172,16 @@ export function resolveJid(db: DatabaseSync, jid: string): JidIdentity {
     nameSource: contact ? "contact" : pushName ? "pushName" : null,
   };
 }
+
+/**
+ * resolveJid through a per-request cache. The same few people recur across a
+ * group's members, voters and reactors, and each lookup is several queries.
+ */
+export function identify(db: DatabaseSync, jid: string, cache: Map<string, JidIdentity>): JidIdentity {
+  let found = cache.get(jid);
+  if (!found) {
+    found = resolveJid(db, jid);
+    cache.set(jid, found);
+  }
+  return found;
+}

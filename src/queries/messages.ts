@@ -1,29 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 
-import { SENDER_JOINS, SENDER_SQL, messageTypeLabel, toCoreData, tsSql } from "../schema.ts";
+import { SENDER_JOINS, SENDER_SQL, type Window, applyWindow, messageTypeLabel, tsSql } from "../schema.ts";
 import { resolveChat } from "./chats.ts";
+import type { JidIdentity } from "./people.ts";
+import type { Identity } from "./polls.ts";
+import { blob, briefReactions, selfIdentity } from "./reactions.ts";
 import type { Chat, Message } from "./types.ts";
 
-interface Window {
-  since?: string | undefined;
-  until?: string | undefined;
-}
-
-/** Append date bounds to a WHERE clause. `until` is exclusive. */
-export function applyWindow(sql: string, params: (string | number)[], w: Window): string {
-  if (w.since) {
-    sql += " AND m.ZMESSAGEDATE >= ?";
-    params.push(toCoreData(w.since));
-  }
-  if (w.until) {
-    sql += " AND m.ZMESSAGEDATE < ?";
-    params.push(toCoreData(w.until));
-  }
-  return sql;
-}
 
 function toMessage(row: Record<string, unknown>, chat: string): Message {
   return {
+    id: Number(row["id"]),
     date: row["date"] as string,
     chat,
     sender: row["sender"] as string,
@@ -37,6 +24,8 @@ function toMessage(row: Record<string, unknown>, chat: string): Message {
 export interface ReadChatOptions extends Window {
   limit?: number | undefined;
   mediaOnly?: boolean | undefined;
+  /** Lets your own reactions be matched to you; they are counted either way. */
+  self?: Identity | null | undefined;
 }
 
 export function readChat(
@@ -48,13 +37,14 @@ export function readChat(
   const target = resolveChat(db, chat);
 
   let sql = `
-    SELECT ${tsSql("m.ZMESSAGEDATE")} date,
+    SELECT m.Z_PK id, ${tsSql("m.ZMESSAGEDATE")} date,
            ${SENDER_SQL} sender,
            m.ZMESSAGETYPE kind, m.ZTEXT text, m.ZSTARRED starred,
-           mi.ZMEDIALOCALPATH media
+           mi.ZMEDIALOCALPATH media, i.ZRECEIPTINFO receipt
     FROM ZWAMESSAGE m
     ${SENDER_JOINS}
     LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+    LEFT JOIN ZWAMESSAGEINFO i ON i.Z_PK = m.ZMESSAGEINFO
     WHERE m.ZCHATSESSION = ?
   `;
   const params: (string | number)[] = [target.id];
@@ -65,7 +55,14 @@ export function readChat(
   params.push(limit);
 
   const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
-  return { chat: target, messages: rows.reverse().map((r) => toMessage(r, target.name)) };
+  const cache = new Map<string, JidIdentity>();
+  const me = selfIdentity(db, options.self, cache);
+  const messages = rows.reverse().map((r) => {
+    const message = toMessage(r, target.name);
+    const reactions = briefReactions(db, blob(r["receipt"]), me, cache);
+    return reactions ? { ...message, reactions } : message;
+  });
+  return { chat: target, messages };
 }
 
 export interface SearchOptions extends Window {
@@ -82,7 +79,7 @@ export function searchMessages(
   const { chat, sender, limit = 50, since, until } = options;
 
   let sql = `
-    SELECT ${tsSql("m.ZMESSAGEDATE")} date,
+    SELECT m.Z_PK id, ${tsSql("m.ZMESSAGEDATE")} date,
            cs.ZPARTNERNAME chat,
            ${SENDER_SQL} sender,
            m.ZMESSAGETYPE kind, m.ZTEXT text, m.ZSTARRED starred,

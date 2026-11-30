@@ -25,6 +25,8 @@ wa find-media --kind image --json      # attachments: image|video|voice|document
 wa media --kind image --out <dir>      # copy attachments out so you can open them
 wa polls "<chat>" --since YYYY-MM-DD --json   # polls with ids, questions, options
 wa poll "<chat>" <id> --json           # per-option voters, withdrawals, members who have not voted
+wa reactions "<chat>" --json           # recent reacted messages: who reacted with which emoji
+wa reactions "<chat>" <id> --json      # one message (id from `wa read`): reactors per emoji, removals
 ```
 
 `wa --help` is the authoritative reference.
@@ -55,6 +57,13 @@ applied). When the poll data is not stored locally it says
 `status: "unavailable"` — do not read that as nobody voting. `members.nonVoters`
 is the group's stored membership minus voters: it is not a list of who is
 entitled or required to vote, and several members may represent one household.
+
+**Reactions are current state too, and yours are patchy.** `wa reactions` and
+the `reactions` field on `wa read` messages show each person's current
+reaction; removed ones are listed separately under `removed`. WhatsApp for Mac
+records your *own* reactions unreliably, so a missing reaction from you is not
+evidence that you did not react. Messages in `wa read` carry an `id` that
+`wa reactions <chat> <id>` accepts.
 
 **Ambiguous chat names exit 1 and list the candidates.** Read the list and pick
 one; do not retry blindly.

@@ -1,10 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { type Field, ProtobufError, decodeMessage, int, text } from "../protobuf.ts";
-import { POLL_MESSAGE_TYPE, SENDER_JOINS, SENDER_SQL, formatLocalMillis, tsSql } from "../schema.ts";
+import { POLL_MESSAGE_TYPE, SENDER_JOINS, SENDER_SQL, applyWindow, formatLocalMillis, tsSql } from "../schema.ts";
 import { resolveChat } from "./chats.ts";
-import { applyWindow } from "./messages.ts";
-import { type JidIdentity, resolveJid } from "./people.ts";
+import { type JidIdentity, identify } from "./people.ts";
 import { type Chat, PollNotFoundError } from "./types.ts";
 
 /**
@@ -291,16 +290,6 @@ interface CurrentVote {
   isMe: boolean;
   selected: number[];
   atMillis: number | null;
-}
-
-/** Resolve through a per-request cache: members and voters overlap almost entirely. */
-function identify(db: DatabaseSync, jid: string, cache: Map<string, JidIdentity>): JidIdentity {
-  let found = cache.get(jid);
-  if (!found) {
-    found = resolveJid(db, jid);
-    cache.set(jid, found);
-  }
-  return found;
 }
 
 /** Key for your own vote when the snapshot does not say who you are. */

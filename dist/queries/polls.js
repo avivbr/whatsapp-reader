@@ -1,10 +1,9 @@
                                                 
 
 import {             ProtobufError, decodeMessage, int, text } from "../protobuf.js";
-import { POLL_MESSAGE_TYPE, SENDER_JOINS, SENDER_SQL, formatLocalMillis, tsSql } from "../schema.js";
+import { POLL_MESSAGE_TYPE, SENDER_JOINS, SENDER_SQL, applyWindow, formatLocalMillis, tsSql } from "../schema.js";
 import { resolveChat } from "./chats.js";
-import { applyWindow } from "./messages.js";
-import {                   resolveJid } from "./people.js";
+import {                   identify } from "./people.js";
 import {            PollNotFoundError } from "./types.js";
 
 /**
@@ -292,16 +291,6 @@ const MEMBERS_NOTE =
                      
                           
  
-
-/** Resolve through a per-request cache: members and voters overlap almost entirely. */
-function identify(db              , jid        , cache                          )              {
-  let found = cache.get(jid);
-  if (!found) {
-    found = resolveJid(db, jid);
-    cache.set(jid, found);
-  }
-  return found;
-}
 
 /** Key for your own vote when the snapshot does not say who you are. */
 const UNKNOWN_SELF = "(me)";

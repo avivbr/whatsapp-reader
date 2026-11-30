@@ -125,3 +125,21 @@ export function toCoreData(value        )         {
   }
   return parsed.getTime() / 1000 - CORE_DATA_EPOCH;
 }
+
+                         
+                             
+                             
+ 
+
+/** Append date bounds on ZWAMESSAGE `m` to a WHERE clause. `until` is exclusive. */
+export function applyWindow(sql        , params                     , w        )         {
+  if (w.since) {
+    sql += " AND m.ZMESSAGEDATE >= ?";
+    params.push(toCoreData(w.since));
+  }
+  if (w.until) {
+    sql += " AND m.ZMESSAGEDATE < ?";
+    params.push(toCoreData(w.until));
+  }
+  return sql;
+}

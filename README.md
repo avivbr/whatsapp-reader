@@ -143,6 +143,8 @@ wa search "dinner" --chat "Family" --from "Dana" --since 2026-06-01
 wa whois 972500000111 972500000222   # phone numbers -> names
 wa polls "Building" --since 2026-09-01   # polls: id, date, question, options
 wa poll "Building" <id>              # who chose what, who has not voted
+wa reactions "Family"                # recent reacted messages: who reacted with what
+wa reactions "Family" <id>           # one message; ids are shown by `wa read`
 wa today                             # who you exchanged messages with today
 wa today 2026-08-14
 wa media "Family" --out ./exports --since 2026-08-01

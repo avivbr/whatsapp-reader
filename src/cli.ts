@@ -28,9 +28,16 @@ import { type MediaKind, exportMedia, findMedia } from "./queries/media.ts";
 import { readChat, searchMessages } from "./queries/messages.ts";
 import { resolvePhones } from "./queries/people.ts";
 import { type Voter, listPolls, readPoll } from "./queries/polls.ts";
+import { type Reactions, listReactions, reactorLabel, readReactions } from "./queries/reactions.ts";
 import { stats } from "./queries/stats.ts";
 import { daySummary } from "./queries/summary.ts";
-import { AmbiguousChatError, ChatNotFoundError, type Message, PollNotFoundError } from "./queries/types.ts";
+import {
+  AmbiguousChatError,
+  ChatNotFoundError,
+  type Message,
+  MessageNotFoundError,
+  PollNotFoundError,
+} from "./queries/types.ts";
 
 export const USAGE = `wa — read your WhatsApp history from the local Mac database.
 Offline and read-only. Never contacts WhatsApp; cannot send.
@@ -46,6 +53,7 @@ COMMANDS
   wa today [date]                   who you exchanged messages with that day
   wa polls <chat>                   polls in a chat: id, date, question, options
   wa poll <chat> <id>               one poll's results: who chose what, who has not voted
+  wa reactions <chat> [id]          reacted messages, or one message: who reacted with what
   wa find-media                     list attachments without copying them
   wa media [chat]                   copy attachments to a directory
 
@@ -70,6 +78,11 @@ NOTES
   are already applied. A poll whose data is not stored locally is reported as
   "unavailable", never as zero votes. Non-voters are listed from the group's
   stored membership, which is not necessarily who is entitled to vote.
+
+  Reactions are likewise each person's current one; removed reactions are
+  listed apart. \`wa read\` shows them inline and gives each message an id for
+  \`wa reactions <chat> <id>\`. Your own reactions are stored unreliably, so a
+  missing one is not evidence you did not react.
 
   Message text goes back further than media. Attachments exist only from the
   date the Mac app was linked; earlier ones are indexed but were never
@@ -118,7 +131,23 @@ function renderMessages(messages: Message[], showChat: boolean): void {
     }
     const where = showChat ? ` ${m.chat} |` : "";
     console.log(`[${m.date}]${where} ${m.sender}${m.starred ? " *" : ""}: ${body}`);
+    if (m.reactions) {
+      const shown = m.reactions.map((r) => `${r.emoji} ${r.by.join(", ")}`).join("   ");
+      console.log(`    #${m.id}  ${shown}`);
+    }
   }
+}
+
+function renderReactions(r: Reactions, indent: string): void {
+  for (const g of r.groups) {
+    console.log(`${indent}${g.emoji} ${g.count}: ${g.reactors.map(reactorLabel).join(", ")}`);
+  }
+  if (r.removed.length > 0) console.log(`${indent}removed: ${r.removed.map(reactorLabel).join(", ")}`);
+}
+
+function excerpt(m: { kind: string; text: string | null }): string {
+  const body = m.text ? m.text.replace(/\s+/g, " ") : `<${m.kind}>`;
+  return body.length > 70 ? `${body.slice(0, 69)}…` : body;
 }
 
 function voterLabel(v: Pick<Voter, "name" | "phone" | "jid">): string {
@@ -297,6 +326,7 @@ function dispatch(
         since: values.since,
         until: values.until,
         mediaOnly: values.media,
+        self: ownIdentity(),
       });
       return {
         data: { chat, messages },
@@ -405,6 +435,47 @@ function dispatch(
       };
     }
 
+    case "reactions": {
+      if (!rest[0]) throw new Error("reactions needs a chat");
+      if (rest[1]) {
+        const result = readReactions(db, rest[0], rest[1], { self: ownIdentity() });
+        return {
+          data: result as unknown as Record<string, unknown>,
+          render: () => {
+            const { message: m, reactions } = result;
+            console.log(`# ${result.chat.name} — #${m.id}, ${m.date}, ${m.sender}: ${excerpt(m)}\n`);
+            if (reactions.status === "unavailable") {
+              console.log(`reactions unavailable: ${reactions.reason}`);
+              return;
+            }
+            if (reactions.total === 0 && reactions.removed.length === 0) console.log("no reactions");
+            renderReactions(reactions, "");
+            console.log(`\n${result.note}`);
+          },
+        };
+      }
+      const result = listReactions(db, rest[0], {
+        since: values.since,
+        until: values.until,
+        limit: limit ?? 30,
+        self: ownIdentity(),
+      });
+      return {
+        data: { ...result, count: result.messages.length } as unknown as Record<string, unknown>,
+        render: () => {
+          console.log(`# ${result.chat.name}  (${result.messages.length} reacted message(s))\n`);
+          for (const m of result.messages) {
+            console.log(`[${m.date}] #${m.id} ${m.sender}: ${excerpt(m)}`);
+            renderReactions(m.reactions, "    ");
+          }
+          if (result.undecodable > 0) {
+            console.log(`\n${result.undecodable} message(s) had reaction data that could not be decoded`);
+          }
+          console.log(`\n${result.note}`);
+        },
+      };
+    }
+
     case "find-media": {
       const media = findMedia(db, {
         chat: values.chat,
@@ -461,6 +532,7 @@ const EXPECTED = [
   AmbiguousChatError,
   ChatNotFoundError,
   PollNotFoundError,
+  MessageNotFoundError,
   SnapshotMissingError,
   RangeError,
 ] as const;
