@@ -1,18 +1,17 @@
 /**
  * The Claude Code completion provider.
  *
- * The script queries sqlite3 directly rather than calling `wa complete`, because
- * it runs on every keystroke and Node costs ~36ms to start against sqlite3's
- * ~5ms. That is a duplicated query, so the point of these tests is to pin the
- * two implementations together: if the SQL in the script and the SQL in
- * queries/chats.ts ever disagree, this fails.
+ * The script supplies project file suggestions and queries sqlite3 directly for
+ * chat suggestions. Keep its chat query in sync with `wa complete`.
  */
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 
 import { buildStore } from "./fixture.ts";
 
@@ -20,12 +19,13 @@ const SCRIPT = join(import.meta.dirname, "..", "integrations", "claude-code", "w
 const CLI = join(import.meta.dirname, "..", "src", "cli.ts");
 
 let dir: string;
+let project: string;
 
-function suggest(query: string): string[] {
+function suggest(query: string, options: { projectDir?: string; dataDir?: string } = {}): string[] {
   const r = spawnSync(SCRIPT, {
     input: JSON.stringify({ query }),
     encoding: "utf8",
-    env: { ...process.env, WA_DATA_DIR: dir },
+    env: { ...process.env, WA_DATA_DIR: options.dataDir ?? dir, CLAUDE_PROJECT_DIR: options.projectDir ?? project },
   });
   assert.equal(r.status, 0, `script failed: ${r.stderr}`);
   return r.stdout.split("\n").filter(Boolean);
@@ -42,27 +42,59 @@ function canonical(term: string): string[] {
 
 before(() => {
   dir = buildStore();
+  project = mkdtempSync(join(tmpdir(), "wa-suggestion-project-"));
+  mkdirSync(join(project, "src"));
+  writeFileSync(join(project, "src", "db.ts"), "");
+  writeFileSync(join(project, "src", "db-private.ts"), "");
+  writeFileSync(join(project, ".gitignore"), "src/*-private.ts\n");
+  const git = spawnSync("git", ["init", "-q", project], { encoding: "utf8" });
+  assert.equal(git.status, 0, git.stderr);
+
+  const db = new DatabaseSync(join(dir, "ChatStorage.sqlite"));
+  try {
+    db.prepare("UPDATE ZWACHATSESSION SET ZPARTNERNAME = ? WHERE Z_PK = 1").run('Team "Ops" \\ North');
+    db.prepare("UPDATE ZWACHATSESSION SET ZPARTNERNAME = ? WHERE Z_PK = 2").run("O'Brien");
+  } finally {
+    db.close();
+  }
 });
 after(() => {
   rmSync(dir, { recursive: true, force: true });
+  rmSync(project, { recursive: true, force: true });
 });
 
 describe("completion provider", () => {
   it("returns exactly what `wa complete` returns", () => {
-    for (const term of ["Family", "ohen", "", "Dana"]) {
+    for (const term of ["Work", "ohen", "", "Dana"]) {
       assert.deepEqual(suggest(`wa:${term}`), canonical(term), `drift on ${JSON.stringify(term)}`);
     }
   });
 
-  it("completes only behind the wa: prefix", () => {
-    // Anything else must produce nothing, so Claude Code's own file completion
-    // is what the user gets at a normal `@`.
-    assert.deepEqual(suggest("src/db.ts"), []);
-    assert.deepEqual(suggest("Family"), []);
+  it("supplies file suggestions for ordinary queries, even without a snapshot", () => {
+    assert.deepEqual(suggest("Src/DB", { dataDir: join(project, "missing") }), ["src/db.ts"]);
+    assert.deepEqual(suggest("Team"), []);
+    assert.deepEqual(suggest("wa:src/db"), []);
+  });
+
+  it("supplies files outside Git worktrees", () => {
+    const plain = mkdtempSync(join(tmpdir(), "wa-suggestion-files-"));
+    try {
+      writeFileSync(join(plain, "notes.txt"), "");
+      assert.deepEqual(suggest("notes", { projectDir: plain }), ["notes.txt"]);
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+
+  it("decodes quotes, backslashes and apostrophes in chat queries", () => {
+    assert.deepEqual(suggest('wa:Team "Ops'), ['Team "Ops" \\ North']);
+    assert.deepEqual(suggest("wa:\\ North"), ['Team "Ops" \\ North']);
+    assert.deepEqual(suggest("wa:O'Bri"), ["O'Brien"]);
+    assert.deepEqual(suggest("wa:O'Bri\n"), []);
   });
 
   it("accepts the uppercase prefix too", () => {
-    assert.deepEqual(suggest("WA:Dana"), suggest("wa:Dana"));
+    assert.deepEqual(suggest("WA:Team"), suggest("wa:Team"));
   });
 
   it("does not execute or break on SQL metacharacters", () => {
@@ -72,7 +104,7 @@ describe("completion provider", () => {
       assert.ok(Array.isArray(out));
     }
     // Prove the table survived.
-    assert.ok(suggest("wa:Family").length > 0, "table must still be queryable");
+    assert.ok(suggest("wa:Team").length > 0, "table must still be queryable");
   });
 
   it("is silent when no snapshot exists rather than erroring", () => {

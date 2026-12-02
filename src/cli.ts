@@ -378,6 +378,7 @@ function dispatch(
         since: values.since,
         until: values.until,
         limit: limit ?? 50,
+        self: ownIdentity(),
       });
       return {
         data: { chat, polls, count: polls.length },

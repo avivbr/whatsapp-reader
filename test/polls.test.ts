@@ -69,7 +69,7 @@ describe("listPolls", () => {
     assert.equal(chat.id, 6);
     assert.deepEqual(
       polls.map((p) => p.id),
-      [POLLS.single, POLLS.multiple, POLLS.noInfo, POLLS.noPollRecord, POLLS.noVotes, POLLS.garbled],
+      [POLLS.single, POLLS.multiple, POLLS.noInfo, POLLS.noPollRecord, POLLS.noVotes, POLLS.garbled, POLLS.empty, POLLS.ownerAliases],
     );
     const single = polls[0]!;
     assert.equal(single.question, "Approve the roof repair?");
@@ -217,6 +217,15 @@ describe("readPoll: missing data", () => {
     assert.equal(r.lastUpdate, null);
   });
 
+  it("treats an empty poll record as unavailable in both views", () => {
+    const summary = listPolls(db, "Building Committee").polls.find((p) => p.id === POLLS.empty)!;
+    assert.equal(summary.status, "unavailable");
+    assert.equal(summary.uniqueVoters, null);
+    const detail = readPoll(db, "Building Committee", String(POLLS.empty), { self: SELF });
+    assert.deepEqual(detail.results, { status: "unavailable", reason: "the poll record contains no readable options" });
+    assert.equal(detail.members.status, "unavailable");
+  });
+
   it("has no non-voter list outside a group", () => {
     const r = readPoll(db, "Dana Cohen", String(POLLS.direct), { self: SELF });
     assert.equal(available(r.results).uniqueVoters, 1);
@@ -238,6 +247,33 @@ describe("readPoll without a recorded identity", () => {
     assert.equal(me.jid, null);
     assert.equal(me.name, "Me");
     assert.match(membersOf(r.members).note, /does not record which member is you/);
+  });
+});
+
+describe("owner aliases without a local LID mapping", () => {
+  it("matches both saved IDs across votes and active membership", () => {
+    const dir = buildPollStore({ withSelfMapping: false });
+    const db = openSnapshot(dir);
+    try {
+      const self = ownIdentity(dir);
+      const ownVoteOnly = readPoll(db, "Building Committee", String(POLLS.single), { self });
+      const me = available(ownVoteOnly.results).options[0]!.voters.find((v) => v.isMe);
+      assert.equal(me?.membership, "active");
+      assert.equal(me?.phone, "972500000900");
+      assert.deepEqual(names(membersOf(ownVoteOnly.members).nonVoters), ["Noa", "Yossi"]);
+
+      const both = readPoll(db, "Building Committee", String(POLLS.ownerAliases), { self });
+      assert.equal(available(both.results).uniqueVoters, 1);
+      assert.deepEqual(available(both.results).options.map((option) => option.selections), [0, 1]);
+
+      const noOwnVote = readPoll(db, "Building Committee", String(POLLS.noVotes), { self });
+      const ownRows = membersOf(noOwnVote.members).nonVoters.filter((v) => v.isMe);
+      assert.equal(ownRows.length, 1);
+      assert.equal(ownRows[0]?.name, "Me");
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -280,6 +316,17 @@ describe("wa poll / wa polls", () => {
     const out = JSON.parse(r.stdout) as { selfIdentified: boolean; results: { uniqueVoters: number } };
     assert.equal(out.selfIdentified, true);
     assert.equal(out.results.uniqueVoters, 5);
+  });
+
+  it("polls and poll both count the owner once when two vote entries exist", () => {
+    const list = wa("polls", "Building Committee", "--json");
+    const detail = wa("poll", "Building Committee", String(POLLS.ownerAliases), "--json");
+    assert.equal(list.status, 0, list.stderr);
+    assert.equal(detail.status, 0, detail.stderr);
+    const { polls } = JSON.parse(list.stdout) as { polls: Array<{ id: number; uniqueVoters: number }> };
+    const { results } = JSON.parse(detail.stdout) as { results: { uniqueVoters: number } };
+    assert.equal(polls.find((p) => p.id === POLLS.ownerAliases)?.uniqueVoters, 1);
+    assert.equal(results.uniqueVoters, 1);
   });
 
   it("an unknown poll exits 1 with the message on stderr and nothing on stdout", () => {

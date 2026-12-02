@@ -93,16 +93,16 @@ Point `fileSuggestion` at it, in `~/.claude/settings.json` for every project or
 }
 ```
 
-Anything not starting with `wa:` produces no output, so ordinary `@` file
-completion is unaffected.
+For ordinary `@` queries, the provider returns matching project paths. In a Git
+worktree it includes tracked and unignored files. Elsewhere it searches the
+project directory.
 
 `#` would be the natural trigger — it is what Slack channels use — but it is
 hardcoded in the Claude Code binary with no extension point, so `@` plus a
 prefix is the closest thing available.
 
-The script talks to `sqlite3` directly (~14ms per keystroke) rather than calling
-`wa complete` (~36ms, nearly all of it Node starting). That duplicates the query,
-so `test/suggestion.test.ts` asserts the two return identical results.
+The script queries `sqlite3` directly when available and falls back to
+`wa complete`. Tests check that both return the same chat suggestions.
 
 **Zero runtime dependencies.** Nothing to compile, no native modules.
 
