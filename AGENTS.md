@@ -23,6 +23,8 @@ wa whois <phone> [<phone>...] --json   # phone number -> name
 wa today [YYYY-MM-DD] --json           # who I exchanged messages with that day
 wa find-media --kind image --json      # attachments: image|video|voice|document|sticker
 wa media --kind image --out <dir>      # copy attachments out so you can open them
+wa polls "<chat>" --since YYYY-MM-DD --json   # polls with ids, questions, options
+wa poll "<chat>" <id> --json           # per-option voters, withdrawals, members who have not voted
 ```
 
 `wa --help` is the authoritative reference.
@@ -44,6 +46,13 @@ image. For "find the screenshot of X", use `wa find-media --json`, read the
 **Attachments have a shorter horizon than text.** Media only exists from the
 day the Mac app was linked; older attachments are indexed but were never
 downloaded, and `find-media` marks those `onDisk: false`.
+
+**Poll results are current state, and "unavailable" is not zero.** `wa poll`
+reports each voter's current selection (changed and withdrawn votes already
+applied). When the poll data is not stored locally it says
+`status: "unavailable"` — do not read that as nobody voting. `members.nonVoters`
+is the group's stored membership minus voters: it is not a list of who is
+entitled or required to vote, and several members may represent one household.
 
 **Ambiguous chat names exit 1 and list the candidates.** Read the list and pick
 one; do not retry blindly.

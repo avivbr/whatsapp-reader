@@ -20,6 +20,8 @@
 
 export class ChatNotFoundError extends Error {}
 
+export class PollNotFoundError extends Error {}
+
 export class AmbiguousChatError extends Error {
            matches          ;
   constructor(term        , matches          ) {

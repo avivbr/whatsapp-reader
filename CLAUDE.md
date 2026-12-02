@@ -24,6 +24,8 @@ wa read "Family" -n 50 --json       # { chat: {...}, messages: [...] }
 wa whois 972500000111 --json        # { matches: [...] }
 wa today 2026-08-14 --json          # { date, participated: [...], activeOnly: [...] }
 wa find-media --kind document --json # { media: [...], count: n }
+wa polls "Building" --json          # { chat, polls: [...], count }
+wa poll "Building" <id> --json      # { poll, results, members, selfIdentified }
 wa stats --json
 ```
 
@@ -56,6 +58,13 @@ are no more matches. Both are fine; do not be surprised by the difference.
 **Ambiguous chat names exit 1 with the candidate list.** Many chats share
 substrings, and a short query can match a dozen. Read the candidates and pick,
 do not retry blindly.
+
+**Poll results are current state, and "unavailable" is not zero.** `wa poll`
+reports each voter's current selection (changed and withdrawn votes already
+applied). When the poll data is not stored locally it says
+`status: "unavailable"` — do not read that as nobody voting. `members.nonVoters`
+is the group's stored membership minus voters: it is not a list of who is
+entitled or required to vote, and several members may represent one household.
 
 **Refresh before answering "today" questions.** `wa snapshot` re-copies the live
 database in about a second. Commands warn on stderr when the snapshot is over six

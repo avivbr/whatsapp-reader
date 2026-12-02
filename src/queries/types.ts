@@ -20,6 +20,8 @@ export interface Message {
 
 export class ChatNotFoundError extends Error {}
 
+export class PollNotFoundError extends Error {}
+
 export class AmbiguousChatError extends Error {
   readonly matches: string[];
   constructor(term: string, matches: string[]) {

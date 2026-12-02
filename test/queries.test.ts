@@ -4,7 +4,7 @@ import { after, before, describe, it } from "node:test";
 import type { DatabaseSync } from "node:sqlite";
 
 import { openSnapshot } from "../src/db.ts";
-import { listChats, resolveChat } from "../src/queries/chats.ts";
+import { completeChats, listChats, resolveChat } from "../src/queries/chats.ts";
 import { readChat, searchMessages } from "../src/queries/messages.ts";
 import { stats } from "../src/queries/stats.ts";
 import { AmbiguousChatError, ChatNotFoundError } from "../src/queries/types.ts";
@@ -24,6 +24,42 @@ after(() => {
 });
 
 const senders = (chat: string, opts = {}) => readChat(db, chat, opts).messages.map((m) => m.sender);
+
+describe("completion", () => {
+  const names = (q: string, n?: number) => completeChats(db, q, n).map((c) => c.name);
+
+  it("matches anywhere in the name, not just the start", () => {
+    // The real point of this over the built-in: "מרטין" should find "סן מרטין".
+    assert.deepEqual(names("ohen"), ["Dana Cohen"]);
+  });
+
+  it("ranks by recency, so the chat you are actually in comes first", () => {
+    assert.deepEqual(names("Family").slice(0, 2), ["Family Reunion", "Family"]);
+  });
+
+  it("finds archived chats but ranks them below active ones", () => {
+    // "Family Archive" is the most recent by date; being archived must sink it.
+    const found = names("Family");
+    assert.ok(found.includes("Family Archive"), "archived chat must be findable");
+    assert.equal(found[found.length - 1], "Family Archive", "archived must rank last");
+  });
+
+  it("omits chats that have never had a message", () => {
+    assert.ok(!names("Family").includes("Family Ghost"));
+  });
+
+  it("returns the most recent chats for an empty query", () => {
+    assert.equal(names("", 1)[0], "Family Reunion");
+  });
+
+  it("honours the limit", () => {
+    assert.equal(names("Family", 2).length, 2);
+  });
+
+  it("reports the kind, so a picker can show group vs dm", () => {
+    assert.equal(completeChats(db, "Dana")[0]?.kind, "direct");
+  });
+});
 
 describe("sandbox safety", () => {
   // Agents commonly run this inside a sandbox that allows reads but denies every
@@ -176,7 +212,7 @@ describe("stats", () => {
     const s = stats(db);
     assert.equal(s.messages, 11);
     assert.equal(s.fromMe, 2);
-    assert.equal(s.chats, 3);
+    assert.equal(s.chats, 5);
     assert.equal(s.contacts, 2);
   });
 

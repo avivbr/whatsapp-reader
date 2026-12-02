@@ -6,7 +6,17 @@
  * itself can keep writing while we work.
  */
 
-import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -44,6 +54,24 @@ export const CONTACTS_DB = "ContactsV2.sqlite";
 export const LID_DB = "LID.sqlite";
 
 export const SNAPSHOT_DBS = [CHAT_DB, CONTACTS_DB, LID_DB]         ;
+
+/**
+ * The signed-in account's own identifiers, extracted at snapshot time.
+ *
+ * No table in the three databases marks which group member is you: your
+ * ZWAGROUPMEMBER rows look like everyone else's. WhatsApp keeps your JID and
+ * @lid only in its preferences plist, so the snapshot copies out those two
+ * values -- and nothing else from that file -- into a small JSON beside the
+ * databases.
+ */
+export const SELF_FILE = "self.json";
+
+const PREFERENCES = join(CONTAINER, "Library", "Preferences", "group.net.whatsapp.WhatsApp.shared.plist");
+
+                              
+                     
+                     
+ 
 
 export class SnapshotMissingError extends Error {}
 
@@ -89,7 +117,52 @@ export function snapshot(dest         = DATA_DIR)         {
     rmSync(join(dest, `${stem}.sqlite-wal`), { force: true });
     chmodSync(copied, 0o400);
   }
+
+  const self = readOwnIdentity();
+  const selfPath = join(dest, SELF_FILE);
+  if (existsSync(selfPath)) chmodSync(selfPath, 0o600);
+  if (self) {
+    writeFileSync(selfPath, JSON.stringify(self));
+    chmodSync(selfPath, 0o400);
+  } else {
+    rmSync(selfPath, { force: true });
+  }
   return dest;
+}
+
+/**
+ * Pull the two identity keys out of WhatsApp's binary plist with macOS's own
+ * plutil, reading only. Returns null rather than failing the snapshot: the
+ * identity improves poll results, it is not needed to read messages.
+ */
+function readOwnIdentity()                     {
+  if (!existsSync(PREFERENCES)) return null;
+  const extract = (key        )                => {
+    try {
+      const value = execFileSync("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", PREFERENCES], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      return value === "" ? null : value;
+    } catch {
+      return null;
+    }
+  };
+  const jid = extract("OwnJabberID");
+  const lid = extract("lid");
+  return jid || lid ? { jid, lid } : null;
+}
+
+/** The identity recorded by the last snapshot, or null if it could not be read. */
+export function ownIdentity(dataDir         = DATA_DIR)                     {
+  try {
+    const parsed = JSON.parse(readFileSync(join(dataDir, SELF_FILE), "utf8"))                        ;
+    const jid = typeof parsed.jid === "string" ? parsed.jid : null;
+    const lid = typeof parsed.lid === "string" ? parsed.lid : null;
+    return jid || lid ? { jid, lid } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Open the snapshot read-only, with contacts and lid attached. */

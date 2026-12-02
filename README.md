@@ -70,6 +70,40 @@ space in memory, so no write access is needed to run a `GROUP BY`. `wa snapshot`
 is the exception — it writes outside the workspace and has to be run by you, not
 by the agent. Refresh it before asking about recent messages.
 
+### Chat-name completion at the `@` prompt
+
+`integrations/claude-code/wa-file-suggestion.sh` completes chat names inline in
+Claude Code. Type `@wa:` and a fragment:
+
+```
+@wa:סן   ->  סן מרטין 19
+             🅿️ סן מרטין 19-21 חניה ושכנות טובה🌸
+             דיירים סן מרטין 19-21
+```
+
+Point `fileSuggestion` at it, in `~/.claude/settings.json` for every project or
+`.claude/settings.local.json` for one:
+
+```json
+{
+  "fileSuggestion": {
+    "type": "command",
+    "command": "/absolute/path/to/integrations/claude-code/wa-file-suggestion.sh"
+  }
+}
+```
+
+For ordinary `@` queries, the provider returns matching project paths. In a Git
+worktree it includes tracked and unignored files. Elsewhere it searches the
+project directory.
+
+`#` would be the natural trigger — it is what Slack channels use — but it is
+hardcoded in the Claude Code binary with no extension point, so `@` plus a
+prefix is the closest thing available.
+
+The script queries `sqlite3` directly when available and falls back to
+`wa complete`. Tests check that both return the same chat suggestions.
+
 **Zero runtime dependencies.** Nothing to compile, no native modules.
 
 Tests run against `src/` directly — Node 24 executes the TypeScript without a
@@ -105,6 +139,8 @@ wa read "Work" --media               # only messages carrying media
 wa search "invoice"                  # full-text search everywhere
 wa search "dinner" --chat "Family" --from "Dana" --since 2026-06-01
 wa whois 972500000111 972500000222   # phone numbers -> names
+wa polls "Building" --since 2026-09-01   # polls: id, date, question, options
+wa poll "Building" <id>              # who chose what, who has not voted
 wa today                             # who you exchanged messages with today
 wa today 2026-08-14
 wa media "Family" --out ./exports --since 2026-08-01

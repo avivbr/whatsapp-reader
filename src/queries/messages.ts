@@ -10,7 +10,7 @@ interface Window {
 }
 
 /** Append date bounds to a WHERE clause. `until` is exclusive. */
-function applyWindow(sql: string, params: (string | number)[], w: Window): string {
+export function applyWindow(sql: string, params: (string | number)[], w: Window): string {
   if (w.since) {
     sql += " AND m.ZMESSAGEDATE >= ?";
     params.push(toCoreData(w.since));
