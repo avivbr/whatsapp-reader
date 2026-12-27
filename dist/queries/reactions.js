@@ -3,8 +3,7 @@
 import { ProtobufError, decodeMessage, int, text } from "../protobuf.js";
 import { SENDER_JOINS, SENDER_SQL,              applyWindow, formatLocalMillis, messageTypeLabel, tsSql } from "../schema.js";
 import { resolveChat } from "./chats.js";
-import {                   identify } from "./people.js";
-                                           
+import {                                               peopleResolver } from "./people.js";
 import {            MessageNotFoundError } from "./types.js";
 
 /**
@@ -129,10 +128,8 @@ const UNKNOWN_SELF = "(me)";
  
 
 function summarize(
-  db              ,
   entries               ,
-  me                    ,
-  cache                          ,
+  { me, identify }        ,
 )            {
   const latest = new Map                 ();
   const consider = (key        , entry         ) => {
@@ -141,7 +138,7 @@ function summarize(
   };
   for (const raw of entries) {
     if (raw.reactor) {
-      const who = identify(db, raw.reactor, cache);
+      const who = identify(raw.reactor);
       consider(who.key, { who, isMe: who.key === me?.key, emoji: raw.emoji, atMillis: raw.atMillis });
     } else {
       consider(me?.key ?? UNKNOWN_SELF, { who: me, isMe: true, emoji: raw.emoji, atMillis: raw.atMillis });
@@ -193,26 +190,14 @@ export function reactorLabel(r                                         )        
  * none. Undecodable blobs also yield undefined: `wa reactions` reports those.
  */
 export function briefReactions(
-  db              ,
   receiptInfo                   ,
-  me                    ,
-  cache                          ,
+  people        ,
 )                              {
   const parsed = parseReactions(receiptInfo);
   if (!parsed.ok || parsed.entries.length === 0) return undefined;
-  const { groups } = summarize(db, parsed.entries, me, cache);
+  const { groups } = summarize(parsed.entries, people);
   if (groups.length === 0) return undefined;
   return groups.map((g) => ({ emoji: g.emoji, count: g.count, by: g.reactors.map(reactorLabel) }));
-}
-
-/** Your identity resolved once, so your own reaction shares a key with your @lid. */
-export function selfIdentity(
-  db              ,
-  self                             ,
-  cache                          ,
-)                     {
-  const jid = self?.lid ?? self?.jid ?? null;
-  return jid ? identify(db, jid, cache) : null;
 }
 
 export function blob(value         )                    {
@@ -265,8 +250,7 @@ function toMessage(row                         )                 {
 export function listReactions(db              , chat        , options                       = {})                      {
   const { limit = 30, since, until } = options;
   const target = resolveChat(db, chat);
-  const cache = new Map                     ();
-  const me = selfIdentity(db, options.self, cache);
+  const people = peopleResolver(db, options.self);
 
   // Scan cheaply -- id and blob only -- and resolve senders for the hits alone.
   // The tag-byte prefilter skips blobs that cannot contain field 7.
@@ -289,7 +273,7 @@ export function listReactions(db              , chat        , options           
       continue;
     }
     if (parsed.entries.length === 0) continue;
-    const reactions = summarize(db, parsed.entries, me, cache);
+    const reactions = summarize(parsed.entries, people);
     if (reactions.total === 0) continue;
     hits.set(Number(row.id), reactions);
     if (hits.size >= limit) break;
@@ -307,7 +291,7 @@ export function listReactions(db              , chat        , options           
     chat: target,
     messages: rows.map((row) => ({ ...toMessage(row), reactions: hits.get(Number(row["id"]))  })),
     undecodable,
-    selfIdentified: me !== null,
+    selfIdentified: people.me !== null,
     note: REACTIONS_NOTE,
   };
 }
@@ -341,16 +325,15 @@ export function readReactions(
     throw new MessageNotFoundError(`No message ${JSON.stringify(messageId)} in ${target.name}`);
   }
 
-  const cache = new Map                     ();
-  const me = selfIdentity(db, options.self, cache);
+  const people = peopleResolver(db, options.self);
   const parsed = parseReactions(blob(row["receipt"]));
   return {
     chat: target,
     message: toMessage(row),
     reactions: parsed.ok
-      ? { status: "available", ...summarize(db, parsed.entries, me, cache) }
+      ? { status: "available", ...summarize(parsed.entries, people) }
       : { status: "unavailable", reason: parsed.reason },
-    selfIdentified: me !== null,
+    selfIdentified: people.me !== null,
     note: REACTIONS_NOTE,
   };
 }

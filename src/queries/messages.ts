@@ -2,9 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { SENDER_JOINS, SENDER_SQL, type Window, applyWindow, messageTypeLabel, tsSql } from "../schema.ts";
 import { resolveChat } from "./chats.ts";
-import type { JidIdentity } from "./people.ts";
-import type { Identity } from "./polls.ts";
-import { blob, briefReactions, selfIdentity } from "./reactions.ts";
+import { type Identity, peopleResolver } from "./people.ts";
+import { blob, briefReactions } from "./reactions.ts";
 import type { Chat, Message } from "./types.ts";
 
 
@@ -55,11 +54,10 @@ export function readChat(
   params.push(limit);
 
   const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
-  const cache = new Map<string, JidIdentity>();
-  const me = selfIdentity(db, options.self, cache);
+  const people = peopleResolver(db, options.self);
   const messages = rows.reverse().map((r) => {
     const message = toMessage(r, target.name);
-    const reactions = briefReactions(db, blob(r["receipt"]), me, cache);
+    const reactions = briefReactions(blob(r["receipt"]), people);
     return reactions ? { ...message, reactions } : message;
   });
   return { chat: target, messages };

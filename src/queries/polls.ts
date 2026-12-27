@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { type Field, ProtobufError, decodeMessage, int, text } from "../protobuf.ts";
 import { POLL_MESSAGE_TYPE, SENDER_JOINS, SENDER_SQL, applyWindow, formatLocalMillis, tsSql } from "../schema.ts";
 import { resolveChat } from "./chats.ts";
-import { type JidIdentity, identify } from "./people.ts";
+import { type Identity, type JidIdentity, type People, peopleResolver } from "./people.ts";
 import { type Chat, PollNotFoundError } from "./types.ts";
 
 /**
@@ -54,11 +54,6 @@ const VOTE_SENT_MS = 2;
 const VOTE_VOTER = 4;
 const VOTE_SERVER_MS = 5;
 
-export interface Identity {
-  jid: string | null;
-  lid: string | null;
-}
-
 interface RawVote {
   voter: string | null;
   selected: number[];
@@ -102,14 +97,18 @@ function parsePoll(receiptInfo: Uint8Array | null): Parsed {
   }
   try {
     const poll = decodeMessage(pollField.bytes);
+    const options = poll
+      .filter((f) => f.field === POLL_OPTION && f.bytes)
+      .map((f) => text(decodeMessage(f.bytes!).find((o) => o.field === OPTION_NAME)) ?? "");
+    if (!options.some(Boolean)) {
+      return { ok: false, reason: "the poll record contains no readable options" };
+    }
     const own = poll.find((f) => f.field === POLL_OWN_VOTE && f.bytes);
     return {
       ok: true,
       poll: {
         question: text(poll.find((f) => f.field === POLL_QUESTION)),
-        options: poll
-          .filter((f) => f.field === POLL_OPTION && f.bytes)
-          .map((f) => text(decodeMessage(f.bytes!).find((o) => o.field === OPTION_NAME)) ?? ""),
+        options,
         selectable: int(poll.find((f) => f.field === POLL_SELECTABLE)) ?? 0,
         votes: poll.filter((f) => f.field === POLL_VOTE && f.bytes).map((f) => parseVote(f.bytes!)),
         ownVote: own?.bytes ? parseVote(own.bytes) : null,
@@ -187,6 +186,7 @@ export interface ListPollsOptions {
   since?: string | undefined;
   until?: string | undefined;
   limit?: number | undefined;
+  self?: Identity | null;
 }
 
 export function listPolls(
@@ -202,9 +202,10 @@ export function listPolls(
   params.push(limit);
 
   const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+  const identities = peopleResolver(db, options.self);
   const polls = rows.reverse().map((row) => {
     const parsed = parsePoll(blob(row["receipt"]));
-    const uniqueVoters = parsed.ok ? currentVotes(db, parsed.poll, null, new Map()).active.length : null;
+    const uniqueVoters = parsed.ok ? currentVotes(parsed.poll, identities).active.length : null;
     return { ...toInfo(row, parsed), uniqueVoters };
   });
   return { chat: target, polls };
@@ -302,10 +303,8 @@ const UNKNOWN_SELF = "(me)";
  * membership row. Without it your vote is still counted, under UNKNOWN_SELF.
  */
 function currentVotes(
-  db: DatabaseSync,
   poll: ParsedPoll,
-  me: JidIdentity | null,
-  cache: Map<string, JidIdentity>,
+  { me, identify }: People,
 ): { active: CurrentVote[]; withdrawn: CurrentVote[] } {
 
   const latest = new Map<string, CurrentVote>();
@@ -316,7 +315,7 @@ function currentVotes(
 
   for (const raw of poll.votes) {
     if (!raw.voter) continue;
-    const identity = identify(db, raw.voter, cache);
+    const identity = identify(raw.voter);
     consider(identity.key, {
       who: identity,
       isMe: identity.key === me?.key,
@@ -347,7 +346,11 @@ interface MemberRow {
 }
 
 /** Membership rows for a chat, merged per person: active wins over a stale former row. */
-function chatMembers(db: DatabaseSync, chatId: number, cache: Map<string, JidIdentity>): Map<string, MemberRow> {
+function chatMembers(
+  db: DatabaseSync,
+  chatId: number,
+  identify: People["identify"],
+): Map<string, MemberRow> {
   const rows = db
     .prepare(
       "SELECT ZMEMBERJID jid, ZISACTIVE active, ZISADMIN admin FROM ZWAGROUPMEMBER " +
@@ -357,7 +360,7 @@ function chatMembers(db: DatabaseSync, chatId: number, cache: Map<string, JidIde
 
   const members = new Map<string, MemberRow>();
   for (const row of rows) {
-    const identity = identify(db, row.jid, cache);
+    const identity = identify(row.jid);
     const prior = members.get(identity.key);
     const active = Boolean(row.active);
     if (!prior || (active && !prior.active)) {
@@ -377,7 +380,6 @@ export function readPoll(
   pollId: string,
   options: { self?: Identity | null } = {},
 ): PollResult {
-  const selfJid = options.self?.lid ?? options.self?.jid ?? null;
   const target = resolveChat(db, chat);
   const byNumber = /^\d+$/.test(pollId);
   const row = db
@@ -389,10 +391,8 @@ export function readPoll(
 
   const parsed = parsePoll(blob(row["receipt"]));
   const poll = toInfo(row, parsed);
-  const cache = new Map<string, JidIdentity>();
-  const me = selfJid ? identify(db, selfJid, cache) : null;
-  const members = target.kind === "group" ? chatMembers(db, target.id, cache) : new Map<string, MemberRow>();
-  const membershipKnown = members.size > 0;
+  const identities = peopleResolver(db, options.self);
+  const { me, identify } = identities;
 
   if (!parsed.ok) {
     return {
@@ -404,8 +404,10 @@ export function readPoll(
     };
   }
 
+  const members = target.kind === "group" ? chatMembers(db, target.id, identify) : new Map<string, MemberRow>();
+  const membershipKnown = members.size > 0;
   const { options: names } = parsed.poll;
-  const { active, withdrawn } = currentVotes(db, parsed.poll, me, cache);
+  const { active, withdrawn } = currentVotes(parsed.poll, identities);
   const warnings: string[] = [];
 
   const toVoter = (vote: CurrentVote): Voter => {

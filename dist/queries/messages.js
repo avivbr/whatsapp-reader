@@ -2,9 +2,8 @@
 
 import { SENDER_JOINS, SENDER_SQL,              applyWindow, messageTypeLabel, tsSql } from "../schema.js";
 import { resolveChat } from "./chats.js";
-                                               
-                                           
-import { blob, briefReactions, selfIdentity } from "./reactions.js";
+import {                peopleResolver } from "./people.js";
+import { blob, briefReactions } from "./reactions.js";
                                                 
 
 
@@ -55,11 +54,10 @@ export function readChat(
   params.push(limit);
 
   const rows = db.prepare(sql).all(...params)                                  ;
-  const cache = new Map                     ();
-  const me = selfIdentity(db, options.self, cache);
+  const people = peopleResolver(db, options.self);
   const messages = rows.reverse().map((r) => {
     const message = toMessage(r, target.name);
-    const reactions = briefReactions(db, blob(r["receipt"]), me, cache);
+    const reactions = briefReactions(blob(r["receipt"]), people);
     return reactions ? { ...message, reactions } : message;
   });
   return { chat: target, messages };

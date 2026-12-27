@@ -106,6 +106,14 @@ describe("readReactions", () => {
     assert.deepEqual([mine.isMe, mine.name, mine.jid], [true, "Me", null]);
     assert.equal(readReactions(db, "Building Committee", String(MSGS.popular)).selfIdentified, false);
   });
+
+  it("recognises you by phone JID when your @lid has no local mapping", () => {
+    // Treat Ada as the owner, with a recorded @lid the store cannot link to her.
+    const self = { jid: "972500000111@s.whatsapp.net", lid: "unmapped@lid" };
+    const r = available(readReactions(db, "Building Committee", String(MSGS.changed), { self }).reactions);
+    assert.deepEqual(r.removed, [], "her older removal must collapse into her newer own reaction");
+    assert.equal(r.groups.flatMap((g) => g.reactors).filter((p) => p.isMe).length, 1);
+  });
 });
 
 describe("listReactions", () => {

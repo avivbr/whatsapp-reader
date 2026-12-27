@@ -90,11 +90,14 @@ export const POLLS = {
   direct: 24,
   noVotes: 25,
   garbled: 26,
+  empty: 27,
+  ownerAliases: 28,
 } as const;
 
-export function buildPollStore(options: { withSelf?: boolean } = {}): string {
+export function buildPollStore(options: { withSelf?: boolean; withSelfMapping?: boolean } = {}): string {
   const dir = buildStore();
   const db = new DatabaseSync(join(dir, CHAT_DB));
+  const withSelfMapping = options.withSelfMapping ?? true;
 
   db.prepare(
     "INSERT INTO ZWACHATSESSION " +
@@ -105,8 +108,8 @@ export function buildPollStore(options: { withSelf?: boolean } = {}): string {
   const member = db.prepare(
     "INSERT INTO ZWAGROUPMEMBER (Z_PK, ZMEMBERJID, ZCHATSESSION, ZISACTIVE, ZISADMIN) VALUES (?,?,6,?,?)",
   );
-  member.run(60, "900@lid", 1, 1); // me
-  member.run(61, "972500000900@s.whatsapp.net", 0, 0); // me again, stale
+  member.run(60, SELF.lid, Number(withSelfMapping), 1);
+  member.run(61, SELF.jid, Number(!withSelfMapping), 0);
   member.run(62, "111@lid", 1, 0); // Ada Lovelace, contact
   member.run(63, "222@lid", 1, 0); // Yossi, push name only
   member.run(64, "333@lid", 1, 0); // nobody knows
@@ -184,11 +187,21 @@ export function buildPollStore(options: { withSelf?: boolean } = {}): string {
   );
   poll(POLLS.noVotes, 6, "2026-09-15", pollBlob({ question: "Paint the lobby?", options: ["Yes", "No"], selectable: 1, votes: [] }));
   poll(POLLS.garbled, 6, "2026-09-16", Uint8Array.from([0x42, 0x7f, 0x01]));
+  poll(POLLS.empty, 6, "2026-09-17", Uint8Array.from(len(8, [])));
+  poll(POLLS.ownerAliases, 6, "2026-09-18", pollBlob({
+    question: "Replace the lights?",
+    options: ["Yes", "No"],
+    selectable: 1,
+    votes: [{ voter: SELF.jid, selected: [0], at: ms("2026-09-18", 9) }],
+    own: { selected: [1], at: ms("2026-09-18", 10) },
+  }));
   db.close();
 
-  const lid = new DatabaseSync(join(dir, LID_DB));
-  lid.prepare("INSERT INTO ZWAZACCOUNT (ZPHONENUMBER, ZIDENTIFIER) VALUES ('972500000900', '900@lid')").run();
-  lid.close();
+  if (withSelfMapping) {
+    const lid = new DatabaseSync(join(dir, LID_DB));
+    lid.prepare("INSERT INTO ZWAZACCOUNT (ZPHONENUMBER, ZIDENTIFIER) VALUES ('972500000900', '900@lid')").run();
+    lid.close();
+  }
 
   if (options.withSelf ?? true) writeFileSync(join(dir, SELF_FILE), JSON.stringify(SELF));
   return dir;

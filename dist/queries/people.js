@@ -173,15 +173,45 @@ export function resolveJid(db              , jid        )              {
   };
 }
 
+/** Your own identifiers, as `wa snapshot` records them. */
+                           
+                     
+                     
+ 
+
+                         
+                                                            
+                         
+                                         
+ 
+
 /**
- * resolveJid through a per-request cache. The same few people recur across a
- * group's members, voters and reactors, and each lookup is several queries.
+ * resolveJid through a per-request cache -- the same few people recur across a
+ * group's members, voters and reactors -- with every form of your own identity
+ * collapsed to one. The snapshot identifies the owner even when the local LID
+ * mapping is absent.
  */
-export function identify(db              , jid        , cache                          )              {
-  let found = cache.get(jid);
-  if (!found) {
-    found = resolveJid(db, jid);
-    cache.set(jid, found);
-  }
-  return found;
+export function peopleResolver(db              , self                             )         {
+  const cache = new Map                     ();
+  const lookup = (jid        )              => {
+    const cached = cache.get(jid);
+    if (cached) return cached;
+    const identity = resolveJid(db, jid);
+    cache.set(jid, identity);
+    return identity;
+  };
+  const lid = self?.lid ? lookup(self.lid) : null;
+  const jid = self?.jid ? lookup(self.jid) : null;
+  const preferred = lid ?? jid;
+  const me = preferred ? { ...preferred, phone: jid?.phone ?? preferred.phone } : null;
+  const identify = (rawJid        )              => {
+    const identity = lookup(rawJid);
+    if (me && (
+      identity.key === lid?.key ||
+      identity.key === jid?.key ||
+      (me.phone && identity.phone === me.phone)
+    )) return me;
+    return identity;
+  };
+  return { me, identify };
 }

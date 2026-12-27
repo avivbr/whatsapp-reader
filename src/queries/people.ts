@@ -173,15 +173,45 @@ export function resolveJid(db: DatabaseSync, jid: string): JidIdentity {
   };
 }
 
+/** Your own identifiers, as `wa snapshot` records them. */
+export interface Identity {
+  jid: string | null;
+  lid: string | null;
+}
+
+export interface People {
+  /** null when the snapshot does not record who you are. */
+  me: JidIdentity | null;
+  identify: (jid: string) => JidIdentity;
+}
+
 /**
- * resolveJid through a per-request cache. The same few people recur across a
- * group's members, voters and reactors, and each lookup is several queries.
+ * resolveJid through a per-request cache -- the same few people recur across a
+ * group's members, voters and reactors -- with every form of your own identity
+ * collapsed to one. The snapshot identifies the owner even when the local LID
+ * mapping is absent.
  */
-export function identify(db: DatabaseSync, jid: string, cache: Map<string, JidIdentity>): JidIdentity {
-  let found = cache.get(jid);
-  if (!found) {
-    found = resolveJid(db, jid);
-    cache.set(jid, found);
-  }
-  return found;
+export function peopleResolver(db: DatabaseSync, self: Identity | null | undefined): People {
+  const cache = new Map<string, JidIdentity>();
+  const lookup = (jid: string): JidIdentity => {
+    const cached = cache.get(jid);
+    if (cached) return cached;
+    const identity = resolveJid(db, jid);
+    cache.set(jid, identity);
+    return identity;
+  };
+  const lid = self?.lid ? lookup(self.lid) : null;
+  const jid = self?.jid ? lookup(self.jid) : null;
+  const preferred = lid ?? jid;
+  const me = preferred ? { ...preferred, phone: jid?.phone ?? preferred.phone } : null;
+  const identify = (rawJid: string): JidIdentity => {
+    const identity = lookup(rawJid);
+    if (me && (
+      identity.key === lid?.key ||
+      identity.key === jid?.key ||
+      (me.phone && identity.phone === me.phone)
+    )) return me;
+    return identity;
+  };
+  return { me, identify };
 }
