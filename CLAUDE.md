@@ -22,6 +22,7 @@ Errors go to **stderr** with **exit 1**; stdout stays clean, so piping is safe.
 wa search "invoice" --json          # { results: [...], count: n }
 wa read "Family" -n 50 --json       # { chat: {...}, messages: [...] }
 wa whois 972500000111 --json        # { matches: [...] }
+wa phone "Dana Cohen" --json        # { chat, phone, status, source }; also takes a chat id
 wa today 2026-08-14 --json          # { date, participated: [...], activeOnly: [...] }
 wa find-media --kind document --json # { media: [...], count: n }
 wa polls "Building" --json          # { chat, polls: [...], count }
@@ -60,6 +61,11 @@ are no more matches. Both are fine; do not be surprised by the difference.
 **Ambiguous chat names exit 1 with the candidate list.** Many chats share
 substrings, and a short query can match a dozen. Read the candidates and pick,
 do not retry blindly.
+
+**A `@lid` is not a phone number.** Its digits look like one and `wa whois` will
+not find them. To get someone's number use `wa phone <chat>`, which translates
+only through a stored mapping; `status: "unavailable"` means there is none, and
+`"not-a-direct-chat"` means a group. Look numbers up only when asked for one.
 
 **Poll results are current state, and "unavailable" is not zero.** `wa poll`
 reports each voter's current selection (changed and withdrawn votes already

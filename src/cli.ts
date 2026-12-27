@@ -27,6 +27,7 @@ import { completeChats, listChats } from "./queries/chats.ts";
 import { type MediaKind, exportMedia, findMedia } from "./queries/media.ts";
 import { readChat, searchMessages } from "./queries/messages.ts";
 import { resolvePhones } from "./queries/people.ts";
+import { chatPhone } from "./queries/phone.ts";
 import { type Voter, listPolls, readPoll } from "./queries/polls.ts";
 import { type Reactions, listReactions, reactorLabel, readReactions } from "./queries/reactions.ts";
 import { stats } from "./queries/stats.ts";
@@ -50,6 +51,7 @@ COMMANDS
   wa read <chat>                    messages from one chat, oldest first
   wa search <term>                  search message text across all chats
   wa whois <number>...              resolve phone numbers to names
+  wa phone <chat>                   phone number behind a direct chat, by name or chat id
   wa today [date]                   who you exchanged messages with that day
   wa polls <chat>                   polls in a chat: id, date, question, options
   wa poll <chat> <id>               one poll's results: who chose what, who has not voted
@@ -377,6 +379,19 @@ function dispatch(
               `${m.number.padEnd(15)} ${(m.bestName ?? "(not found)").padEnd(38)} ${via}`,
             );
           }
+        },
+      };
+    }
+
+    case "phone": {
+      if (!rest[0]) throw new Error("phone needs a chat name or id");
+      const result = chatPhone(db, rest[0]);
+      return {
+        data: result as unknown as Record<string, unknown>,
+        render: () => {
+          if (result.phone) console.log(`${result.chat.name}: ${result.phone}`);
+          else if (result.status === "unavailable") console.log(`phone unavailable: ${result.reason}`);
+          else console.log(result.reason);
         },
       };
     }
