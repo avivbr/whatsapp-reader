@@ -67,8 +67,10 @@ it will use `wa` like any other command.
 
 Queries work under a read-only sandbox: every connection keeps SQLite's scratch
 space in memory, so no write access is needed to run a `GROUP BY`. `wa snapshot`
-is the exception — it writes outside the workspace and has to be run by you, not
-by the agent. Refresh it before asking about recent messages.
+is the exception: it writes to `~/Library/Application Support/whatsapp-reader`.
+Add that directory to Codex's `sandbox_workspace_write.writable_roots` (see the
+end of `AGENTS.md`) and the agent refreshes it itself; otherwise run it yourself
+before asking about recent messages.
 
 ### Chat-name completion at the `@` prompt
 
@@ -141,6 +143,8 @@ wa search "dinner" --chat "Family" --from "Dana" --since 2026-06-01
 wa whois 972500000111 972500000222   # phone numbers -> names
 wa polls "Building" --since 2026-09-01   # polls: id, date, question, options
 wa poll "Building" <id>              # who chose what, who has not voted
+wa reactions "Family"                # recent reacted messages: who reacted with what
+wa reactions "Family" <id>           # one message; ids are shown by `wa read`
 wa today                             # who you exchanged messages with today
 wa today 2026-08-14
 wa media "Family" --out ./exports --since 2026-08-01

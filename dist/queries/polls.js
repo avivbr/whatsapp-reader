@@ -1,10 +1,9 @@
                                                 
 
 import {             ProtobufError, decodeMessage, int, text } from "../protobuf.js";
-import { POLL_MESSAGE_TYPE, SENDER_JOINS, SENDER_SQL, formatLocalMillis, tsSql } from "../schema.js";
+import { POLL_MESSAGE_TYPE, SENDER_JOINS, SENDER_SQL, applyWindow, formatLocalMillis, tsSql } from "../schema.js";
 import { resolveChat } from "./chats.js";
-import { applyWindow } from "./messages.js";
-import {                   resolveJid } from "./people.js";
+import {                                               peopleResolver } from "./people.js";
 import {            PollNotFoundError } from "./types.js";
 
 /**
@@ -54,11 +53,6 @@ const VOTE_OPTION = 1;
 const VOTE_SENT_MS = 2;
 const VOTE_VOTER = 4;
 const VOTE_SERVER_MS = 5;
-
-                           
-                     
-                     
- 
 
                    
                        
@@ -208,7 +202,7 @@ export function listPolls(
   params.push(limit);
 
   const rows = db.prepare(sql).all(...params)                                  ;
-  const identities = pollIdentities(db, options.self);
+  const identities = peopleResolver(db, options.self);
   const polls = rows.reverse().map((row) => {
     const parsed = parsePoll(blob(row["receipt"]));
     const uniqueVoters = parsed.ok ? currentVotes(parsed.poll, identities).active.length : null;
@@ -299,32 +293,6 @@ const MEMBERS_NOTE =
                           
  
 
-/** The snapshot identifies the owner even when the local LID mapping is absent. */
-function pollIdentities(db              , self                             ) {
-  const cache = new Map                     ();
-  const lookup = (jid        )              => {
-    const cached = cache.get(jid);
-    if (cached) return cached;
-    const identity = resolveJid(db, jid);
-    cache.set(jid, identity);
-    return identity;
-  };
-  const lid = self?.lid ? lookup(self.lid) : null;
-  const jid = self?.jid ? lookup(self.jid) : null;
-  const preferred = lid ?? jid;
-  const me = preferred ? { ...preferred, phone: jid?.phone ?? preferred.phone } : null;
-  const identify = (rawJid        )              => {
-    const identity = lookup(rawJid);
-    if (me && (
-      identity.key === lid?.key ||
-      identity.key === jid?.key ||
-      (me.phone && identity.phone === me.phone)
-    )) return me;
-    return identity;
-  };
-  return { me, identify };
-}
-
 /** Key for your own vote when the snapshot does not say who you are. */
 const UNKNOWN_SELF = "(me)";
 
@@ -336,7 +304,7 @@ const UNKNOWN_SELF = "(me)";
  */
 function currentVotes(
   poll            ,
-  { me, identify }                                   ,
+  { me, identify }        ,
 )                                                      {
 
   const latest = new Map                     ();
@@ -381,7 +349,7 @@ function currentVotes(
 function chatMembers(
   db              ,
   chatId        ,
-  identify                                               ,
+  identify                    ,
 )                         {
   const rows = db
     .prepare(
@@ -423,7 +391,7 @@ export function readPoll(
 
   const parsed = parsePoll(blob(row["receipt"]));
   const poll = toInfo(row, parsed);
-  const identities = pollIdentities(db, options.self);
+  const identities = peopleResolver(db, options.self);
   const { me, identify } = identities;
 
   if (!parsed.ok) {

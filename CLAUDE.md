@@ -26,6 +26,8 @@ wa today 2026-08-14 --json          # { date, participated: [...], activeOnly: [
 wa find-media --kind document --json # { media: [...], count: n }
 wa polls "Building" --json          # { chat, polls: [...], count }
 wa poll "Building" <id> --json      # { poll, results, members, selfIdentified }
+wa reactions "Building" --json      # { chat, messages: [{..., reactions}], count, note }
+wa reactions "Building" <id> --json # { message, reactions: { status, groups, removed } }
 wa stats --json
 ```
 
@@ -65,6 +67,13 @@ applied). When the poll data is not stored locally it says
 `status: "unavailable"` — do not read that as nobody voting. `members.nonVoters`
 is the group's stored membership minus voters: it is not a list of who is
 entitled or required to vote, and several members may represent one household.
+
+**Reactions are current state too, and yours are patchy.** `wa reactions` and
+the `reactions` field on `wa read` messages show each person's current
+reaction; removed ones are listed separately under `removed`. WhatsApp for Mac
+records your *own* reactions unreliably, so a missing reaction from you is not
+evidence that you did not react. Messages in `wa read` carry an `id` that
+`wa reactions <chat> <id>` accepts.
 
 **Refresh before answering "today" questions.** `wa snapshot` re-copies the live
 database in about a second. Commands warn on stderr when the snapshot is over six

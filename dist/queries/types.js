@@ -1,3 +1,5 @@
+                                                    
+
 /** Shared result shapes and errors for the query layer. */
 
                        
@@ -9,6 +11,8 @@
  
 
                           
+                                                                
+             
                
                
                  
@@ -16,11 +20,15 @@
                       
                        
                    
+                                                                                               
+                              
  
 
 export class ChatNotFoundError extends Error {}
 
 export class PollNotFoundError extends Error {}
+
+export class MessageNotFoundError extends Error {}
 
 export class AmbiguousChatError extends Error {
            matches          ;

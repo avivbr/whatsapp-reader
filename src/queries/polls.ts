@@ -1,10 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { type Field, ProtobufError, decodeMessage, int, text } from "../protobuf.ts";
-import { POLL_MESSAGE_TYPE, SENDER_JOINS, SENDER_SQL, formatLocalMillis, tsSql } from "../schema.ts";
+import { POLL_MESSAGE_TYPE, SENDER_JOINS, SENDER_SQL, applyWindow, formatLocalMillis, tsSql } from "../schema.ts";
 import { resolveChat } from "./chats.ts";
-import { applyWindow } from "./messages.ts";
-import { type JidIdentity, resolveJid } from "./people.ts";
+import { type Identity, type JidIdentity, type People, peopleResolver } from "./people.ts";
 import { type Chat, PollNotFoundError } from "./types.ts";
 
 /**
@@ -54,11 +53,6 @@ const VOTE_OPTION = 1;
 const VOTE_SENT_MS = 2;
 const VOTE_VOTER = 4;
 const VOTE_SERVER_MS = 5;
-
-export interface Identity {
-  jid: string | null;
-  lid: string | null;
-}
 
 interface RawVote {
   voter: string | null;
@@ -208,7 +202,7 @@ export function listPolls(
   params.push(limit);
 
   const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
-  const identities = pollIdentities(db, options.self);
+  const identities = peopleResolver(db, options.self);
   const polls = rows.reverse().map((row) => {
     const parsed = parsePoll(blob(row["receipt"]));
     const uniqueVoters = parsed.ok ? currentVotes(parsed.poll, identities).active.length : null;
@@ -299,32 +293,6 @@ interface CurrentVote {
   atMillis: number | null;
 }
 
-/** The snapshot identifies the owner even when the local LID mapping is absent. */
-function pollIdentities(db: DatabaseSync, self: Identity | null | undefined) {
-  const cache = new Map<string, JidIdentity>();
-  const lookup = (jid: string): JidIdentity => {
-    const cached = cache.get(jid);
-    if (cached) return cached;
-    const identity = resolveJid(db, jid);
-    cache.set(jid, identity);
-    return identity;
-  };
-  const lid = self?.lid ? lookup(self.lid) : null;
-  const jid = self?.jid ? lookup(self.jid) : null;
-  const preferred = lid ?? jid;
-  const me = preferred ? { ...preferred, phone: jid?.phone ?? preferred.phone } : null;
-  const identify = (rawJid: string): JidIdentity => {
-    const identity = lookup(rawJid);
-    if (me && (
-      identity.key === lid?.key ||
-      identity.key === jid?.key ||
-      (me.phone && identity.phone === me.phone)
-    )) return me;
-    return identity;
-  };
-  return { me, identify };
-}
-
 /** Key for your own vote when the snapshot does not say who you are. */
 const UNKNOWN_SELF = "(me)";
 
@@ -336,7 +304,7 @@ const UNKNOWN_SELF = "(me)";
  */
 function currentVotes(
   poll: ParsedPoll,
-  { me, identify }: ReturnType<typeof pollIdentities>,
+  { me, identify }: People,
 ): { active: CurrentVote[]; withdrawn: CurrentVote[] } {
 
   const latest = new Map<string, CurrentVote>();
@@ -381,7 +349,7 @@ interface MemberRow {
 function chatMembers(
   db: DatabaseSync,
   chatId: number,
-  identify: ReturnType<typeof pollIdentities>["identify"],
+  identify: People["identify"],
 ): Map<string, MemberRow> {
   const rows = db
     .prepare(
@@ -423,7 +391,7 @@ export function readPoll(
 
   const parsed = parsePoll(blob(row["receipt"]));
   const poll = toInfo(row, parsed);
-  const identities = pollIdentities(db, options.self);
+  const identities = peopleResolver(db, options.self);
   const { me, identify } = identities;
 
   if (!parsed.ok) {

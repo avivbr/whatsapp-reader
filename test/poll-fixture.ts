@@ -29,9 +29,9 @@ function varint(n: number | bigint): number[] {
   return out;
 }
 
-const int = (field: number, value: number | bigint) => [...varint((field << 3) | 0), ...varint(value)];
+export const int = (field: number, value: number | bigint) => [...varint((field << 3) | 0), ...varint(value)];
 
-function len(field: number, payload: number[] | string): number[] {
+export function len(field: number, payload: number[] | string): number[] {
   const bytes = typeof payload === "string" ? [...Buffer.from(payload, "utf8")] : payload;
   return [...varint((field << 3) | 2), ...varint(bytes.length), ...bytes];
 }
