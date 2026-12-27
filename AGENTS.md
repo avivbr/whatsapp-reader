@@ -20,6 +20,7 @@ wa chats -n 20 --json                  # most recent chats
 wa read "<chat>" -n 50 --json          # one conversation; --since/--until YYYY-MM-DD
 wa search "<term>" --json              # full-text over message bodies
 wa whois <phone> [<phone>...] --json   # phone number -> name
+wa phone "<chat>" --json               # direct chat (name or id) -> phone number
 wa today [YYYY-MM-DD] --json           # who I exchanged messages with that day
 wa find-media --kind image --json      # attachments: image|video|voice|document|sticker
 wa media --kind image --out <dir>      # copy attachments out so you can open them
@@ -50,6 +51,11 @@ image. For "find the screenshot of X", use `wa find-media --json`, read the
 **Attachments have a shorter horizon than text.** Media only exists from the
 day the Mac app was linked; older attachments are indexed but were never
 downloaded, and `find-media` marks those `onDisk: false`.
+
+**A `@lid` is not a phone number.** Its digits look like one and `wa whois` will
+not find them. To get someone's number use `wa phone <chat>`, which translates
+only through a stored mapping; `status: "unavailable"` means there is none, and
+`"not-a-direct-chat"` means a group. Look numbers up only when asked for one.
 
 **Poll results are current state, and "unavailable" is not zero.** `wa poll`
 reports each voter's current selection (changed and withdrawn votes already

@@ -504,6 +504,8 @@ CASE WHEN m.ZISFROMME = 1 THEN 'Me' ELSE COALESCE(
     <dd>Strips non-digits, then tries address book by JID, by normalised phone, by <code>@lid</code>; then push names; then a 1:1 chat title. <code>bestName</code> collapses the chain.</dd>
     <dt>resolveJid(db, jid): JidIdentity</dt>
     <dd>Names a <code>@lid</code> or phone JID through the same sources as <code>resolvePhone</code>, filling in the other identifier via <code>ZWAZACCOUNT</code>. <code>key</code> is one value per person; compare that, never raw JIDs.</dd>
+    <dt>chatPhone(db, term): PhoneResult</dt>
+    <dd>The number behind a direct chat, from its phone JID, or for a <code>@lid</code> chat via <code>ZWAZACCOUNT</code>, then an address book row holding both identifiers. Never derived from <code>@lid</code> digits: no mapping is <code>"unavailable"</code>, a group is <code>"not-a-direct-chat"</code>. <code>ZWAPHONENUMBERLIDPAIR</code> looks like the mapping table and is empty.</dd>
     <dt>listPolls(db, chat, { since?, until?, limit? })</dt>
     <dd>Type-46 rows with question, options, mode and unique voter count. An unreadable poll is <code>status: "unavailable"</code> with <code>null</code> fields, never empty arrays.</dd>
     <dt>readPoll(db, chat, pollId, { self? }): PollResult</dt>
